@@ -38,7 +38,7 @@ Future<List<llama.Message>> getHistory([String? addToSystem]) async {
       history2.add(llama.Message(
           role: (messages[i].author.id == user.id)
               ? llama.MessageRole.user
-              : llama.MessageRole.system,
+              : llama.MessageRole.assistant,
           content: jsonDecode(jsonEncode(messages[i]))["text"],
           images: (images.isNotEmpty) ? images : null));
       images = [];
