@@ -19,18 +19,15 @@ import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
 
 List<String> images = [];
 Future<List<llama.Message>> getHistory([String? addToSystem]) async {
-  var system = prefs?.getString("system") ?? "You are a helpful assistant";
-  if (prefs!.getBool("noMarkdown") ?? false) {
-    system +=
-        "\nYou must not use markdown or any other formatting language in any way!";
-  }
-  if (addToSystem != null) {
-    system += "\n$addToSystem";
+  var system = (prefs?.getString("system") ?? "").trim();
+  if (addToSystem != null && addToSystem.trim().isNotEmpty) {
+    system = system.isEmpty ? addToSystem.trim() : "$system\n${addToSystem.trim()}";
   }
 
-  List<llama.Message> history = (prefs!.getBool("useSystem") ?? true)
-      ? [llama.Message(role: llama.MessageRole.system, content: system)]
-      : [];
+  List<llama.Message> history =
+      ((prefs!.getBool("useSystem") ?? true) && system.isNotEmpty)
+          ? [llama.Message(role: llama.MessageRole.system, content: system)]
+          : [];
   List<llama.Message> history2 = [];
   images = [];
   for (var i = 0; i < messages.length; i++) {
