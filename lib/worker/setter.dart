@@ -613,12 +613,10 @@ void saveChat(String uuid, Function setState) async {
       });
     }
   } else {
-    var system = prefs?.getString("system") ?? "You are a helpful assistant";
-    if (prefs!.getBool("noMarkdown") ?? false) {
-      system +=
-          " You must not use markdown or any other formatting language in any way!";
+    var system = (prefs?.getString("system") ?? "").trim();
+    if ((prefs!.getBool("useSystem") ?? false) && system.isNotEmpty) {
+      history.add({"role": "system", "content": system});
     }
-    history.add({"role": "system", "content": system});
   }
   history = history.reversed.toList();
   List<String> tmp = prefs!.getStringList("chats") ?? [];

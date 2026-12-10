@@ -18,8 +18,8 @@ class ScreenSettingsBehavior extends StatefulWidget {
 }
 
 class _ScreenSettingsBehaviorState extends State<ScreenSettingsBehavior> {
-  final systemInputController = TextEditingController(
-      text: prefs?.getString("system") ?? "You are a helpful assistant");
+  final systemInputController =
+      TextEditingController(text: prefs?.getString("system") ?? "");
 
   @override
   void dispose() {
@@ -61,11 +61,12 @@ class _ScreenSettingsBehaviorState extends State<ScreenSettingsBehavior> {
                                     AppLocalizations.of(context)!.tooltipSave,
                                 onPressed: () {
                                   selectionHaptic();
-                                  prefs?.setString(
-                                      "system",
-                                      (systemInputController.text.isNotEmpty)
-                                          ? systemInputController.text
-                                          : "You are a helpful assistant");
+                                  final trimmed = systemInputController.text.trim();
+                                  prefs?.setString("system", trimmed);
+                                  if (trimmed.isEmpty) {
+                                    prefs?.setBool("useSystem", false);
+                                  }
+                                  setState(() {});
                                 },
                                 icon: const Icon(Icons.save_rounded),
                               ),
@@ -74,10 +75,19 @@ class _ScreenSettingsBehaviorState extends State<ScreenSettingsBehavior> {
                       toggle(
                           context,
                           AppLocalizations.of(context)!.settingsUseSystem,
-                          (prefs!.getBool("useSystem") ?? true),
+                          (prefs!.getBool("useSystem") ?? false) &&
+                              systemInputController.text.trim().isNotEmpty,
                           (value) {
                             selectionHaptic();
-                            prefs!.setBool("useSystem", value);
+                            final trimmed = systemInputController.text.trim();
+                            if (value && trimmed.isEmpty) {
+                              prefs!.setBool("useSystem", false);
+                            } else {
+                              if (value) {
+                                prefs!.setString("system", trimmed);
+                              }
+                              prefs!.setBool("useSystem", value);
+                            }
                             setState(() {});
                           },
                           icon: const Icon(Icons.info_rounded,

@@ -25,7 +25,7 @@ Future<List<llama.Message>> getHistory([String? addToSystem]) async {
   }
 
   List<llama.Message> history =
-      ((prefs!.getBool("useSystem") ?? true) && system.isNotEmpty)
+      ((prefs!.getBool("useSystem") ?? false) && system.isNotEmpty)
           ? [llama.Message(role: llama.MessageRole.system, content: system)]
           : [];
   List<llama.Message> history2 = [];
