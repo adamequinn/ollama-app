@@ -1,0 +1,185 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
+import 'package:record/record.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+enum VoiceWsState {
+  connecting,
+  listening,
+  userSpeaking,
+  aiSpeaking,
+  disconnected,
+}
+
+class VoiceWsClient {
+  final String wsUrl;
+  final String? model;
+  final String voice;
+  final List<dynamic> initialHistory;
+  final void Function(VoiceWsState state)? onStateChanged;
+  final void Function(String role, String text)? onTranscript;
+  final void Function(String error)? onError;
+
+  WebSocketChannel? _channel;
+  final AudioRecorder _recorder = AudioRecorder();
+  StreamSubscription<Uint8List>? _micSub;
+  StreamSubscription<dynamic>? _wsSub;
+
+  VoiceWsState _state = VoiceWsState.disconnected;
+  bool _stopped = false;
+
+  VoiceWsClient({
+    required this.wsUrl,
+    this.model,
+    this.voice = 'af_heart',
+    this.initialHistory = const [],
+    this.onStateChanged,
+    this.onTranscript,
+    this.onError,
+  });
+
+  VoiceWsState get state => _state;
+
+  void _setState(VoiceWsState next) {
+    if (_state == next || _stopped) return;
+    _state = next;
+    onStateChanged?.call(next);
+  }
+
+  Future<void> _initPcm() async {
+    await FlutterPcmSound.setup(sampleRate: 24000, channelCount: 1);
+    await FlutterPcmSound.setFeedThreshold(4800);
+    FlutterPcmSound.setFeedCallback((int remainingFrames) {
+      if (remainingFrames == 0 && _state == VoiceWsState.aiSpeaking) {
+        _setState(VoiceWsState.listening);
+      }
+    });
+  }
+
+  Future<void> start() async {
+    _stopped = false;
+    _setState(VoiceWsState.connecting);
+
+    try {
+      await _initPcm();
+
+      _channel = WebSocketChannel.connect(Uri.parse(wsUrl));
+      await _channel!.ready;
+
+      _channel!.sink.add(jsonEncode({
+        'type': 'config',
+        if (model != null) 'model': model,
+        'voice': voice,
+        'history': initialHistory,
+      }));
+
+      _wsSub = _channel!.stream.listen(
+        _handleServerMessage,
+        onDone: () {
+          if (!_stopped) stop();
+        },
+        onError: (err) {
+          debugPrint('VoiceWsClient stream error: $err');
+          onError?.call(err.toString());
+          if (!_stopped) stop();
+        },
+      );
+
+      if (!await _recorder.hasPermission()) {
+        onError?.call('Microphone permission denied');
+        await stop();
+        return;
+      }
+
+      final micStream = await _recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+          echoCancel: true,
+          noiseSuppress: true,
+        ),
+      );
+
+      _setState(VoiceWsState.listening);
+
+      _micSub = micStream.listen((Uint8List pcmBytes) {
+        if (!_stopped) {
+          _channel?.sink.add(pcmBytes);
+        }
+      });
+    } catch (e) {
+      debugPrint('VoiceWsClient start failed: $e');
+      onError?.call(e.toString());
+      await stop();
+    }
+  }
+
+  Future<void> _flushAudioBuffer() async {
+    try {
+      await FlutterPcmSound.release();
+      if (!_stopped) {
+        await _initPcm();
+      }
+    } catch (_) {}
+  }
+
+  void _handleServerMessage(dynamic message) {
+    if (_stopped) return;
+
+    if (message is Uint8List) {
+      _setState(VoiceWsState.aiSpeaking);
+      final int16Data = Int16List.view(
+        message.buffer,
+        message.offsetInBytes,
+        message.lengthInBytes ~/ 2,
+      );
+      FlutterPcmSound.feed(PcmArrayInt16.fromList(int16Data));
+      FlutterPcmSound.start();
+    } else if (message is String) {
+      final data = jsonDecode(message) as Map<String, dynamic>;
+      switch (data['type']) {
+        case 'speech_start':
+          _setState(VoiceWsState.userSpeaking);
+          break;
+        case 'clear_audio':
+          unawaited(_flushAudioBuffer());
+          _setState(VoiceWsState.userSpeaking);
+          break;
+        case 'transcript':
+          onTranscript?.call(
+            data['role'] as String,
+            data['text'] as String,
+          );
+          break;
+      }
+    }
+  }
+
+  Future<void> stop() async {
+    if (_stopped) return;
+    _stopped = true;
+    _state = VoiceWsState.disconnected;
+
+    try {
+      await _micSub?.cancel();
+      await _recorder.stop();
+      await _recorder.dispose();
+    } catch (_) {}
+
+    try {
+      await _wsSub?.cancel();
+      await _channel?.sink.close();
+    } catch (_) {}
+
+    try {
+      await FlutterPcmSound.release();
+    } catch (_) {}
+
+    onStateChanged?.call(VoiceWsState.disconnected);
+  }
+}

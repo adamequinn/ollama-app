@@ -41,3 +41,8 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Voice server binary model weights (downloaded on host)
+voice_server/*.onnx
+voice_server/*.bin
+voice_server/.venv/

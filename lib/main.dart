@@ -31,9 +31,6 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
-import 'package:speech_to_text/speech_to_text.dart';
-import 'package:flutter_tts/flutter_tts.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:version/version.dart';
@@ -84,8 +81,6 @@ bool sendable = false;
 bool updateDetectedOnStart = false;
 double sidebarIconSize = 1;
 
-SpeechToText speech = SpeechToText();
-FlutterTts voice = FlutterTts();
 bool voiceSupported = false;
 
 BuildContext? mainContext;
@@ -139,17 +134,9 @@ class _AppState extends State<App> {
         prefs = tmp;
       });
 
-      try {
-        if ((await Permission.bluetoothConnect.isGranted) &&
-            (await Permission.microphone.isGranted)) {
-          voiceSupported = await speech.initialize();
-        } else {
-          prefs!.setBool("voiceModeEnabled", false);
-          voiceSupported = false;
-        }
-      } catch (_) {
-        prefs!.setBool("voiceModeEnabled", false);
-        voiceSupported = false;
+      voiceSupported = true;
+      if (prefs!.getBool("voiceModeEnabled") == null) {
+        prefs!.setBool("voiceModeEnabled", true);
       }
     }
 
