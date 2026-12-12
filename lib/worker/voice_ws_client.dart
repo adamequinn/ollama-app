@@ -28,9 +28,11 @@ class VoiceWsClient {
   final AudioRecorder _recorder = AudioRecorder();
   StreamSubscription<Uint8List>? _micSub;
   StreamSubscription<dynamic>? _wsSub;
+  Timer? _drainTimer;
 
   VoiceWsState _state = VoiceWsState.disconnected;
   bool _stopped = false;
+  int _remainingFrames = 0;
 
   VoiceWsClient({
     required this.wsUrl,
@@ -52,10 +54,39 @@ class VoiceWsClient {
 
   Future<void> _initPcm() async {
     await FlutterPcmSound.setup(sampleRate: 24000, channelCount: 1);
-    await FlutterPcmSound.setFeedThreshold(4800);
+    await FlutterPcmSound.setFeedThreshold(2400);
     FlutterPcmSound.setFeedCallback((int remainingFrames) {
-      if (remainingFrames == 0 && _state == VoiceWsState.aiSpeaking) {
+      _remainingFrames = remainingFrames;
+      if (remainingFrames <= 0 && _state == VoiceWsState.aiSpeaking) {
         _setState(VoiceWsState.listening);
+      }
+    });
+  }
+
+  Future<void> _startMicStream() async {
+    await _micSub?.cancel();
+    if (await _recorder.isRecording()) {
+      await _recorder.stop();
+    }
+
+    final micStream = await _recorder.startStream(
+      const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+        echoCancel: true,
+        noiseSuppress: true,
+        autoGain: true,
+        androidConfig: AndroidRecordConfig(
+          audioSource: AndroidAudioSource.voiceCommunication,
+          manageBluetooth: false,
+        ),
+      ),
+    );
+
+    _micSub = micStream.listen((Uint8List pcmBytes) {
+      if (!_stopped && _channel != null) {
+        _channel!.sink.add(pcmBytes);
       }
     });
   }
@@ -95,23 +126,8 @@ class VoiceWsClient {
         return;
       }
 
-      final micStream = await _recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
-          numChannels: 1,
-          echoCancel: true,
-          noiseSuppress: true,
-        ),
-      );
-
+      await _startMicStream();
       _setState(VoiceWsState.listening);
-
-      _micSub = micStream.listen((Uint8List pcmBytes) {
-        if (!_stopped) {
-          _channel?.sink.add(pcmBytes);
-        }
-      });
     } catch (e) {
       debugPrint('VoiceWsClient start failed: $e');
       onError?.call(e.toString());
@@ -120,6 +136,8 @@ class VoiceWsClient {
   }
 
   Future<void> _flushAudioBuffer() async {
+    _drainTimer?.cancel();
+    _remainingFrames = 0;
     try {
       await FlutterPcmSound.release();
       if (!_stopped) {
@@ -128,21 +146,49 @@ class VoiceWsClient {
     } catch (_) {}
   }
 
+  void _transitionToListeningAfterPlayback() {
+    _drainTimer?.cancel();
+    if (_remainingFrames <= 0) {
+      _setState(VoiceWsState.listening);
+      return;
+    }
+    // Wait until buffered 24kHz PCM finishes playing, then return to listening
+    final waitMs = ((_remainingFrames / 24000.0) * 1000).round().clamp(150, 4000);
+    _drainTimer = Timer(Duration(milliseconds: waitMs), () {
+      if (!_stopped && _state == VoiceWsState.aiSpeaking) {
+        _remainingFrames = 0;
+        _setState(VoiceWsState.listening);
+      }
+    });
+  }
+
   void _handleServerMessage(dynamic message) {
     if (_stopped) return;
 
     if (message is Uint8List) {
+      _drainTimer?.cancel();
       _setState(VoiceWsState.aiSpeaking);
       final int16Data = Int16List.view(
         message.buffer,
         message.offsetInBytes,
         message.lengthInBytes ~/ 2,
       );
+      _remainingFrames += int16Data.length;
       FlutterPcmSound.feed(PcmArrayInt16.fromList(int16Data));
       FlutterPcmSound.start();
     } else if (message is String) {
       final data = jsonDecode(message) as Map<String, dynamic>;
       switch (data['type']) {
+        case 'state':
+          final srvState = data['state'] as String?;
+          if (srvState == 'listening') {
+            _transitionToListeningAfterPlayback();
+          } else if (srvState == 'user_speaking') {
+            _setState(VoiceWsState.userSpeaking);
+          } else if (srvState == 'speaking') {
+            _setState(VoiceWsState.aiSpeaking);
+          }
+          break;
         case 'speech_start':
           _setState(VoiceWsState.userSpeaking);
           break;
@@ -156,6 +202,9 @@ class VoiceWsClient {
             data['text'] as String,
           );
           break;
+        case 'error':
+          onError?.call((data['message'] ?? 'Unknown voice server error').toString());
+          break;
       }
     }
   }
@@ -163,6 +212,7 @@ class VoiceWsClient {
   Future<void> stop() async {
     if (_stopped) return;
     _stopped = true;
+    _drainTimer?.cancel();
     _state = VoiceWsState.disconnected;
 
     try {
