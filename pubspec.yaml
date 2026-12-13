@@ -8,6 +8,7 @@ environment:
   flutter: 3.29.0
 
 dependencies:
+  flutter_foreground_task: ^8.17.0
   web_socket_channel: ^3.0.1
   record: ^6.2.0
   flutter_pcm_sound: ^3.3.3

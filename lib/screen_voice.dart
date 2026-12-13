@@ -1,3 +1,4 @@
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -203,9 +204,49 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     });
   }
 
+
+  Future<void> _startMicForegroundService() async {
+    FlutterForegroundTask.init(
+      androidNotificationOptions: AndroidNotificationOptions(
+        channelId: 'voice_mic_channel',
+        channelName: 'Voice Conversation',
+        channelDescription: 'Keeps microphone active while screen is locked',
+        channelImportance: NotificationChannelImportance.LOW,
+        priority: NotificationPriority.LOW,
+      ),
+      iosNotificationOptions: const IOSNotificationOptions(
+        showNotification: false,
+        playSound: false,
+      ),
+      foregroundTaskOptions: ForegroundTaskOptions(
+        eventAction: ForegroundTaskEventAction.nothing(),
+        autoRunOnBoot: false,
+        allowWakeLock: true,
+        allowWifiLock: true,
+      ),
+    );
+
+    if (await FlutterForegroundTask.isRunningService) {
+      await FlutterForegroundTask.restartService();
+    } else {
+      await FlutterForegroundTask.startService(
+        serviceId: 4096,
+        notificationTitle: 'Carl Rogers Voice Mode',
+        notificationText: 'Microphone active for two-way conversation',
+      );
+    }
+  }
+
+  Future<void> _stopMicForegroundService() async {
+    if (await FlutterForegroundTask.isRunningService) {
+      await FlutterForegroundTask.stopService();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _startMicForegroundService();
     scrollController.addListener(updateScrollState);
     Future.delayed(const Duration(milliseconds: 250), () {
       if (mounted) _startStreamingVoice();
@@ -214,6 +255,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
 
   @override
   void dispose() {
+    _stopMicForegroundService();
     _wsClient?.stop();
     scrollController.dispose();
     super.dispose();
