@@ -599,25 +599,7 @@ void saveChat(String uuid, Function setState) async {
       }
     }
   }
-  if (jsonDecode((prefs!.getStringList("chats") ?? [])[index])["messages"]
-          .length >=
-      1) {
-    if (jsonDecode(jsonDecode((prefs!.getStringList("chats") ?? [])[index])[
-            "messages"])[0]["role"] ==
-        "system") {
-      history.add({
-        "role": "system",
-        "content": jsonDecode(jsonDecode(
-                (prefs!.getStringList("chats") ?? [])[index])["messages"])[0]
-            ["content"]
-      });
-    }
-  } else {
-    var system = (prefs?.getString("system") ?? "").trim();
-    if ((prefs!.getBool("useSystem") ?? false) && system.isNotEmpty) {
-      history.add({"role": "system", "content": system});
-    }
-  }
+  history.removeWhere((m) => m["role"] == "system");
   history = history.reversed.toList();
   List<String> tmp = prefs!.getStringList("chats") ?? [];
   tmp.removeAt(index);
