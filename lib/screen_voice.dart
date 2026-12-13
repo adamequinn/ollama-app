@@ -1,3 +1,4 @@
+import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'dart:convert';
 
@@ -206,6 +207,11 @@ class _ScreenVoiceState extends State<ScreenVoice> {
 
 
   Future<void> _startMicForegroundService() async {
+    final micStatus = await Permission.microphone.request();
+    if (!micStatus.isGranted) return;
+    await Permission.notification.request();
+
+    FlutterForegroundTask.initCommunicationPort();
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'voice_mic_channel',
