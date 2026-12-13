@@ -77,6 +77,43 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     prefs!.setStringList("chats", chats);
   }
 
+  void _saveVoiceChatToPrefs() {
+    if (chatUuid == null || prefs == null) return;
+    final chats = prefs!.getStringList("chats") ?? [];
+    final index = chats.indexWhere((entry) {
+      try {
+        return jsonDecode(entry)["uuid"] == chatUuid;
+      } catch (_) {
+        return false;
+      }
+    });
+    if (index == -1) return;
+
+    final existing = jsonDecode(chats[index]) as Map<String, dynamic>;
+    final List> serialized = [];
+    for (final msg in messages.reversed) {
+      if (msg is types.TextMessage) {
+        serialized.add({
+          "role": msg.author == user ? "user" : "assistant",
+          "content": msg.text,
+        });
+      }
+    }
+
+    chats.removeAt(index);
+    chats.insert(
+      0,
+      jsonEncode({
+        "title": existing["title"],
+        "uuid": chatUuid,
+        "model": model,
+        "messages": jsonEncode(serialized),
+      }),
+    );
+    prefs!.setStringList("chats", chats);
+    setGlobalState?.call(() {});
+  }
+
   void _persistTranscriptToChat(String role, String chunkText) {
     if (!mounted) return;
     if (role == "user") {
@@ -95,6 +132,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
         aiText = "";
       });
     } else {
+      _ensureChatExists(chunkText);
       setState(() {
         aiText = aiText.isEmpty ? chunkText : "$aiText $chunkText";
       });
@@ -122,9 +160,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
       updateScrollState();
     }
 
-    if (chatUuid != null && setGlobalState != null) {
-      saveChat(chatUuid!, setGlobalState!);
-    }
+    _saveVoiceChatToPrefs();
   }
 
   Future<void> _startStreamingVoice() async {
@@ -216,6 +252,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
         onPopInvokedWithResult: (didPop, result) {
           if (!didPop) return;
           _wsClient?.stop();
+          _saveVoiceChatToPrefs();
           if (chatUuid != null && setGlobalState != null) {
             loadChat(chatUuid!, setGlobalState!);
           }
