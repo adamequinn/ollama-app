@@ -49,10 +49,6 @@ async def voice_ws(ws: WebSocket):
     # Session defaults (overridden by client config JSON)
     model_name = "llama3.2"
     voice_name = "af_heart"
-    system_prompt = (
-        "You are a concise, natural voice assistant. "
-        "Keep answers brief and conversational without markdown symbols."
-    )
     history = []
 
     audio_buffer = bytearray()
@@ -103,7 +99,7 @@ async def voice_ws(ws: WebSocket):
             await send_json({"type": "state", "state": "thinking"})
 
             history.append({"role": "user", "content": transcript})
-            messages = [{"role": "system", "content": system_prompt}] + history[-12:]
+            messages = [m for m in history[-12:] if m.get("role") != "system"]
 
             # 2. Stream Ollama response & synthesize sentence-by-sentence
             sentence_buf = ""
@@ -188,8 +184,8 @@ async def voice_ws(ws: WebSocket):
                 if cfg.get("type") == "config":
                     model_name = cfg.get("model", model_name)
                     voice_name = cfg.get("voice", voice_name)
-                    if cfg.get("system_prompt"):
-                        system_prompt = cfg["system_prompt"]
+                    if cfg.get("history"):
+                        history = [m for m in cfg["history"] if m.get("role") != "system"]
                     print(f"Configured model={model_name}, voice={voice_name}")
                 elif cfg.get("type") == "interrupt":
                     await cancel_generation()
