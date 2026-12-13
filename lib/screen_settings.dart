@@ -323,7 +323,7 @@ class _ScreenSettingsState extends State<ScreenSettings> {
   final hostInputController = TextEditingController(
       text: (useHost)
           ? fixedHost
-          : (prefs?.getString("host") ?? "http://localhost:11434"));
+          : (prefs?.getString("host") ?? "http://192.168.1.121:11434"));
   bool hostLoading = false;
   bool hostInvalidUrl = false;
   bool hostInvalidHost = false;
@@ -454,7 +454,7 @@ class _ScreenSettingsState extends State<ScreenSettings> {
                               decoration: InputDecoration(
                                   labelText: AppLocalizations.of(context)!
                                       .settingsHost,
-                                  hintText: "http://localhost:11434",
+                                  hintText: "http://192.168.1.121:11434",
                                   prefixIcon: IconButton(
                                       enableFeedback: false,
                                       tooltip: AppLocalizations.of(context)!

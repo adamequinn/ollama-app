@@ -36,9 +36,10 @@ class _ScreenVoiceState extends State<ScreenVoice> {
   String _resolveVoiceWsUrl() {
     final customUrl = (prefs?.getString("voiceServerUrl") ?? "").trim();
     if (customUrl.isNotEmpty) return customUrl;
+    return "ws://192.168.1.121:8000/ws/voice";
 
     final rawHost =
-        (host ?? prefs?.getString("host") ?? "http://localhost:11434").trim();
+        (host ?? prefs?.getString("host") ?? "http://192.168.1.121:11434").trim();
     final uri = Uri.parse(rawHost);
     final wsScheme = uri.scheme == "https" ? "wss" : "ws";
     return "$wsScheme://${uri.host}:8000/ws/voice";

@@ -480,32 +480,81 @@ class _MainAppState extends State<MainApp> {
                 onLongPress: (desktopFeature() ||
                         (kIsWeb && desktopLayoutNotRequired(context)))
                     ? null
-                    : () async {
+                    : () {
                         selectionHaptic();
                         if (!chatAllowed &&
                             chatUuid == jsonDecode(item)["uuid"]) {
                           return;
                         }
-                        if (!allowSettings) return;
-                        String oldTitle = jsonDecode(item)["title"];
-                        var newTitle = await prompt(context,
-                            title: AppLocalizations.of(context)!
-                                .dialogEnterNewTitle,
-                            value: oldTitle,
-                            uuid: jsonDecode(item)["uuid"]);
-                        var tmp = (prefs!.getStringList("chats") ?? []);
-                        for (var i = 0; i < tmp.length; i++) {
-                          if (jsonDecode((prefs!.getStringList("chats") ??
-                                  [])[i])["uuid"] ==
-                              jsonDecode(item)["uuid"]) {
-                            var tmp2 = jsonDecode(tmp[i]);
-                            tmp2["title"] = newTitle;
-                            tmp[i] = jsonEncode(tmp2);
-                            break;
-                          }
+                        if (!allowSettings) {
+                          deleteChatDialog(
+                              context, setState,
+                              additionalCondition: false,
+                              uuid: jsonDecode(item)["uuid"],
+                              popSidebar: true);
+                          return;
                         }
-                        prefs!.setStringList("chats", tmp);
-                        setState(() {});
+                        showModalBottomSheet(
+                            context: context,
+                            builder: (sheetContext) {
+                              return SafeArea(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ListTile(
+                                      leading: const Icon(Icons.edit_rounded),
+                                      title: Text(AppLocalizations.of(context)!
+                                          .dialogEnterNewTitle),
+                                      onTap: () async {
+                                        Navigator.of(sheetContext).pop();
+                                        String oldTitle =
+                                            jsonDecode(item)["title"];
+                                        var newTitle = await prompt(context,
+                                            title:
+                                                AppLocalizations.of(context)!
+                                                    .dialogEnterNewTitle,
+                                            value: oldTitle,
+                                            uuid: jsonDecode(item)["uuid"]);
+                                        var tmp = (prefs!
+                                                .getStringList("chats") ??
+                                            []);
+                                        for (var i = 0; i < tmp.length; i++) {
+                                          if (jsonDecode((prefs!.getStringList(
+                                                          "chats") ??
+                                                      [])[i])["uuid"] ==
+                                              jsonDecode(item)["uuid"]) {
+                                            var tmp2 = jsonDecode(tmp[i]);
+                                            tmp2["title"] = newTitle;
+                                            tmp[i] = jsonEncode(tmp2);
+                                            break;
+                                          }
+                                        }
+                                        prefs!.setStringList("chats", tmp);
+                                        setState(() {});
+                                      },
+                                    ),
+                                    ListTile(
+                                      leading: const Icon(Icons.delete_rounded,
+                                          color: Colors.redAccent),
+                                      title: Text(
+                                        AppLocalizations.of(context)!
+                                            .deleteChat,
+                                        style: const TextStyle(
+                                            color: Colors.redAccent),
+                                      ),
+                                      onTap: () {
+                                        Navigator.of(sheetContext).pop();
+                                        deleteChatDialog(
+                                            context, setState,
+                                            additionalCondition: false,
+                                            uuid: jsonDecode(item)["uuid"],
+                                            popSidebar: false);
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              );
+                            });
                       },
                 child: Padding(
                     padding: const EdgeInsets.only(top: 16, bottom: 16),
@@ -800,7 +849,12 @@ class _MainAppState extends State<MainApp> {
           model = useModel ? fixedModel : prefs!.getString("model");
           chatAllowed = !(model == null);
           multimodal = prefs?.getBool("multimodal") ?? false;
-          host = useHost ? fixedHost : prefs?.getString("host");
+          host = useHost
+              ? fixedHost
+              : (prefs?.getString("host") ?? "http://192.168.1.121:11434");
+          if (!useHost && prefs?.getString("host") == null) {
+            prefs?.setString("host", host!);
+          }
         });
 
         if (host == null) {

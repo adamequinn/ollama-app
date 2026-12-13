@@ -88,13 +88,15 @@ class _ScreenSettingsVoiceState extends State<ScreenSettingsVoice> {
               ),
               button(
                 (prefs!.getString("voiceServerUrl") ?? "").isEmpty
-                    ? "Voice Server URL (Auto: :8000)"
+                    ? "ws://192.168.1.121:8000/ws/voice"
                     : prefs!.getString("voiceServerUrl")!,
                 Icons.podcasts_rounded,
                 () async {
                   selectionHaptic();
                   final controller = TextEditingController(
-                    text: prefs!.getString("voiceServerUrl") ?? "",
+                    text: (prefs!.getString("voiceServerUrl") ?? "").isEmpty
+                        ? "ws://192.168.1.121:8000/ws/voice"
+                        : prefs!.getString("voiceServerUrl")!,
                   );
                   await showDialog(
                     context: context,
@@ -103,7 +105,7 @@ class _ScreenSettingsVoiceState extends State<ScreenSettingsVoice> {
                       content: TextField(
                         controller: controller,
                         decoration: const InputDecoration(
-                          hintText: "ws://192.168.1.50:8000/ws/voice",
+                          hintText: "ws://192.168.1.121:8000/ws/voice",
                         ),
                       ),
                       actions: [
