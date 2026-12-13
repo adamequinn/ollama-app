@@ -231,8 +231,8 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     } else {
       await FlutterForegroundTask.startService(
         serviceId: 4096,
-        notificationTitle: 'Carl Rogers Voice Mode',
-        notificationText: 'Microphone active for two-way conversation',
+        notificationTitle: 'Ollama Voice Mode',
+        notificationText: 'Microphone Active',
       );
     }
   }
