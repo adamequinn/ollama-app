@@ -249,14 +249,19 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     }
   }
 
+  Future<void> _initVoiceSession() async {
+    await _startMicForegroundService();
+    if (!mounted) return;
+    if (await Permission.microphone.isGranted) {
+      await _startStreamingVoice();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _startMicForegroundService();
     scrollController.addListener(updateScrollState);
-    Future.delayed(const Duration(milliseconds: 250), () {
-      if (mounted) _startStreamingVoice();
-    });
+    _initVoiceSession();
   }
 
   @override
