@@ -79,7 +79,7 @@ class VoiceWsClient {
         autoGain: true,
         androidConfig: AndroidRecordConfig(
           audioSource: AndroidAudioSource.voiceCommunication,
-          manageBluetooth: false,
+          manageBluetooth: true,
         ),
       ),
     );

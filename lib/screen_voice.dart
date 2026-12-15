@@ -210,6 +210,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     final micStatus = await Permission.microphone.request();
     if (!micStatus.isGranted) return;
     await Permission.notification.request();
+    await Permission.bluetoothConnect.request();
 
     FlutterForegroundTask.initCommunicationPort();
     FlutterForegroundTask.init(
