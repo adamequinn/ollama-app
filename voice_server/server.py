@@ -33,7 +33,9 @@ tts_model = Kokoro(KOKORO_MODEL_PATH, KOKORO_VOICES_PATH)
 SAMPLE_RATE_IN = 16000
 VAD_WINDOW_SAMPLES = 512  # 32 ms at 16 kHz
 SILENCE_CHUNKS_TO_COMMIT = 22  # ~700 ms silence triggers turn end
-SPEECH_CHUNKS_TO_INTERRUPT = 4  # ~128 ms speech triggers barge-in
+SPEECH_CHUNKS_TO_INTERRUPT = 8  # ~256 ms speech triggers barge-in
+VAD_PROB_THRESHOLD = 0.78       # Ignore distant/muffled background speech
+VAD_RMS_THRESHOLD = 0.018       # Require near-field mic volume (0.0 to 1.0)
 
 
 @app.get("/health")
@@ -204,11 +206,14 @@ async def voice_ws(ws: WebSocket):
                         np.frombuffer(frame_bytes, dtype=np.int16).astype(np.float32)
                         / 32768.0
                     )
-                    speech_prob = vad_model(
-                        torch.from_numpy(frame_f32), SAMPLE_RATE_IN
-                    ).item()
+                    rms = float(np.sqrt(np.mean(frame_f32 * frame_f32)))
+                    speech_prob = (
+                        vad_model(torch.from_numpy(frame_f32), SAMPLE_RATE_IN).item()
+                        if rms >= VAD_RMS_THRESHOLD
+                        else 0.0
+                    )
 
-                    if speech_prob > 0.5:
+                    if speech_prob > VAD_PROB_THRESHOLD:
                         speech_counter += 1
                         silence_counter = 0
                         speech_buffer.extend(frame_bytes)
