@@ -33,9 +33,21 @@ tts_model = Kokoro(KOKORO_MODEL_PATH, KOKORO_VOICES_PATH)
 SAMPLE_RATE_IN = 16000
 VAD_WINDOW_SAMPLES = 512  # 32 ms at 16 kHz
 SILENCE_CHUNKS_TO_COMMIT = 22  # ~700 ms silence triggers turn end
-SPEECH_CHUNKS_TO_INTERRUPT = 8  # ~256 ms speech triggers barge-in
-VAD_PROB_THRESHOLD = 0.78       # Ignore distant/muffled background speech
-VAD_RMS_THRESHOLD = 0.018       # Require near-field mic volume (0.0 to 1.0)
+
+MIC_PROFILES = {
+    "phone": {
+        "rms_threshold": 0.013,       # Discerning: rejects distant TV/room noise
+        "vad_prob_threshold": 0.78,  # Strict speech confidence
+        "interrupt_chunks": 8,       # ~256 ms sustained speech to trigger
+        "min_speech_sec": 0.35,      # Ignore brief room clicks/thumps
+    },
+    "bluetooth": {
+        "rms_threshold": 0.007,       # Flexible: handles lower BT SCO mic gain
+        "vad_prob_threshold": 0.65,  # Tolerates BT narrowband frequency roll-off
+        "interrupt_chunks": 5,       # ~160 ms to catch short words like "okay"
+        "min_speech_sec": 0.22,      # Allow crisp 1-word replies
+    },
+}
 
 
 @app.get("/health")
@@ -51,6 +63,8 @@ async def voice_ws(ws: WebSocket):
     # Session defaults (overridden by client config JSON)
     model_name = "llama3.2"
     voice_name = "af_heart"
+    audio_route = "phone"
+    profile = MIC_PROFILES[audio_route]
     history = []
 
     audio_buffer = bytearray()
@@ -81,7 +95,7 @@ async def voice_ws(ws: WebSocket):
         try:
             # 1. Transcribe 16kHz mono s16le PCM -> float32
             pcm_int16 = np.frombuffer(user_audio_bytes, dtype=np.int16)
-            if len(pcm_int16) < SAMPLE_RATE_IN * 0.35:
+            if len(pcm_int16) < SAMPLE_RATE_IN * profile["min_speech_sec"]:
                 await send_json({"type": "state", "state": "listening"})
                 return
 
@@ -97,6 +111,7 @@ async def voice_ws(ws: WebSocket):
                 await send_json({"type": "state", "state": "listening"})
                 return
 
+            print(f"[USER] {transcript}", flush=True)
             await send_json({"type": "transcript", "role": "user", "text": transcript})
             await send_json({"type": "state", "state": "thinking"})
 
@@ -148,6 +163,7 @@ async def voice_ws(ws: WebSocket):
 
             if full_reply.strip():
                 history.append({"role": "assistant", "content": full_reply.strip()})
+                print(f"[ASSISTANT] {full_reply.strip()}", flush=True)
                 await send_json({"type": "transcript", "role": "assistant", "text": full_reply.strip()})
 
             await send_json({"type": "state", "state": "listening"})
@@ -188,7 +204,11 @@ async def voice_ws(ws: WebSocket):
                     voice_name = cfg.get("voice", voice_name)
                     if cfg.get("history"):
                         history = [m for m in cfg["history"] if m.get("role") != "system"]
-                    print(f"Configured model={model_name}, voice={voice_name}")
+                    route = cfg.get("audio_route", audio_route).lower()
+                    if route in MIC_PROFILES:
+                        audio_route = route
+                        profile = MIC_PROFILES[audio_route]
+                    print(f"Configured model={model_name}, voice={voice_name}, route={audio_route} ({profile})", flush=True)
                 elif cfg.get("type") == "interrupt":
                     await cancel_generation()
                     await send_json({"type": "clear_audio"})
@@ -209,11 +229,11 @@ async def voice_ws(ws: WebSocket):
                     rms = float(np.sqrt(np.mean(frame_f32 * frame_f32)))
                     speech_prob = (
                         vad_model(torch.from_numpy(frame_f32), SAMPLE_RATE_IN).item()
-                        if rms >= VAD_RMS_THRESHOLD
+                        if rms >= profile["rms_threshold"]
                         else 0.0
                     )
 
-                    if speech_prob > VAD_PROB_THRESHOLD:
+                    if speech_prob > profile["vad_prob_threshold"]:
                         speech_counter += 1
                         silence_counter = 0
                         speech_buffer.extend(frame_bytes)
@@ -221,7 +241,7 @@ async def voice_ws(ws: WebSocket):
                         # Barge-in: user started speaking while assistant is thinking/speaking
                         if (
                             not is_speaking
-                            and speech_counter >= SPEECH_CHUNKS_TO_INTERRUPT
+                            and speech_counter >= profile["interrupt_chunks"]
                         ):
                             is_speaking = True
                             if generation_task and not generation_task.done():

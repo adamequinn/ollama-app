@@ -7,6 +7,8 @@ import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
 import 'package:record/record.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'audio_route.dart';
+
 enum VoiceWsState {
   connecting,
   listening,
@@ -29,10 +31,12 @@ class VoiceWsClient {
   StreamSubscription<Uint8List>? _micSub;
   StreamSubscription<dynamic>? _wsSub;
   Timer? _drainTimer;
+  Timer? _routeCheckTimer;
 
   VoiceWsState _state = VoiceWsState.disconnected;
   bool _stopped = false;
   int _remainingFrames = 0;
+  String _currentAudioRoute = 'phone';
 
   VoiceWsClient({
     required this.wsUrl,
@@ -45,11 +49,21 @@ class VoiceWsClient {
   });
 
   VoiceWsState get state => _state;
+  String get audioRoute => _currentAudioRoute;
 
   void _setState(VoiceWsState next) {
     if (_state == next || _stopped) return;
     _state = next;
     onStateChanged?.call(next);
+  }
+
+  void _sendAudioRouteUpdate(String route) {
+    if (_stopped || _channel == null || route == _currentAudioRoute) return;
+    _currentAudioRoute = route;
+    _channel!.sink.add(jsonEncode({
+      'type': 'config',
+      'audio_route': route,
+    }));
   }
 
   Future<void> _initPcm() async {
@@ -89,6 +103,15 @@ class VoiceWsClient {
         _channel!.sink.add(pcmBytes);
       }
     });
+
+    // Re-check route 500ms after stream starts in case manageBluetooth enabled SCO
+    _routeCheckTimer?.cancel();
+    _routeCheckTimer = Timer(const Duration(milliseconds: 500), () async {
+      if (!_stopped) {
+        final route = await AudioRouteHelper.getCurrentRoute();
+        _sendAudioRouteUpdate(route);
+      }
+    });
   }
 
   Future<void> start() async {
@@ -98,6 +121,8 @@ class VoiceWsClient {
     try {
       await _initPcm();
 
+      _currentAudioRoute = await AudioRouteHelper.getCurrentRoute();
+
       _channel = WebSocketChannel.connect(Uri.parse(wsUrl));
       await _channel!.ready;
 
@@ -105,8 +130,13 @@ class VoiceWsClient {
         'type': 'config',
         if (model != null) 'model': model,
         'voice': voice,
+        'audio_route': _currentAudioRoute,
         'history': initialHistory,
       }));
+
+      AudioRouteHelper.listenForRouteChanges((newRoute) {
+        _sendAudioRouteUpdate(newRoute);
+      });
 
       _wsSub = _channel!.stream.listen(
         _handleServerMessage,
@@ -213,7 +243,9 @@ class VoiceWsClient {
     if (_stopped) return;
     _stopped = true;
     _drainTimer?.cancel();
+    _routeCheckTimer?.cancel();
     _state = VoiceWsState.disconnected;
+    AudioRouteHelper.dispose();
 
     try {
       await _micSub?.cancel();

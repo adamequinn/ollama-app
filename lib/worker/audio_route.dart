@@ -1,0 +1,32 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
+
+class AudioRouteHelper {
+  static const MethodChannel _channel =
+      MethodChannel('com.freakurl.apps.ollama/audio_route');
+
+  static Future<String> getCurrentRoute() async {
+    if (!Platform.isAndroid) return 'phone';
+    try {
+      final route = await _channel.invokeMethod<String>('getAudioRoute');
+      return (route == 'bluetooth') ? 'bluetooth' : 'phone';
+    } on PlatformException {
+      return 'phone';
+    }
+  }
+
+  static void listenForRouteChanges(void Function(String route) onRouteChanged) {
+    if (!Platform.isAndroid) return;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onAudioRouteChanged') {
+        final route = (call.arguments == 'bluetooth') ? 'bluetooth' : 'phone';
+        onRouteChanged(route);
+      }
+    });
+  }
+
+  static void dispose() {
+    if (!Platform.isAndroid) return;
+    _channel.setMethodCallHandler(null);
+  }
+}
