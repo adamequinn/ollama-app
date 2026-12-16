@@ -18,7 +18,7 @@ jobs:
         run: |
           mkdir -p ~/.gradle/init.d
           cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
-          def rewriteRepos = { RepositoryHandler repos ->
+          def configureRepos = { RepositoryHandler repos ->
               repos.all { ArtifactRepository repo ->
                   if (repo instanceof MavenArtifactRepository) {
                       def repoUrl = repo.url.toString()
@@ -27,18 +27,24 @@ jobs:
                       }
                   }
               }
+              def googleMirror = repos.maven {
+                  name = 'GoogleMavenCentralMirrorFirst'
+                  url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+              }
+              repos.remove(googleMirror)
+              repos.addFirst(googleMirror)
           }
 
           allprojects {
               buildscript {
-                  rewriteRepos(repositories)
+                  configureRepos(repositories)
               }
-              rewriteRepos(repositories)
+              configureRepos(repositories)
           }
 
           settingsEvaluated { settings ->
-              rewriteRepos(settings.pluginManagement.repositories)
-              rewriteRepos(settings.dependencyResolutionManagement.repositories)
+              configureRepos(settings.pluginManagement.repositories)
+              configureRepos(settings.dependencyResolutionManagement.repositories)
           }
           EOF
 
