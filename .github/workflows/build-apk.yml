@@ -18,48 +18,27 @@ jobs:
         run: |
           mkdir -p ~/.gradle/init.d
           cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
-          allprojects {
-              buildscript {
-                  repositories {
-                      all { ArtifactRepository repo ->
-                          if (repo instanceof MavenArtifactRepository) {
-                              def url = repo.url.toString()
-                              if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
-                                  project.logger.lifecycle "Mirroring Maven Central -> Google mirror"
-                                  remove repo
-                                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
-                              }
-                          }
-                      }
-                  }
-              }
-              repositories {
-                  all { ArtifactRepository repo ->
-                      if (repo instanceof MavenArtifactRepository) {
-                          def url = repo.url.toString()
-                          if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
-                              project.logger.lifecycle "Mirroring Maven Central -> Google mirror"
-                              remove repo
-                              maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
-                          }
+          def rewriteRepos = { RepositoryHandler repos ->
+              repos.all { ArtifactRepository repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def repoUrl = repo.url.toString()
+                      if (repoUrl.startsWith('https://repo.maven.apache.org/maven2') || repoUrl.startsWith('https://repo1.maven.org/maven2')) {
+                          repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
                       }
                   }
               }
           }
-          settingsEvaluated { settings ->
-              settings.pluginManagement {
-                  repositories {
-                      all { ArtifactRepository repo ->
-                          if (repo instanceof MavenArtifactRepository) {
-                              def url = repo.url.toString()
-                              if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
-                                  remove repo
-                                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
-                              }
-                          }
-                      }
-                  }
+
+          allprojects {
+              buildscript {
+                  rewriteRepos(repositories)
               }
+              rewriteRepos(repositories)
+          }
+
+          settingsEvaluated { settings ->
+              rewriteRepos(settings.pluginManagement.repositories)
+              rewriteRepos(settings.dependencyResolutionManagement.repositories)
           }
           EOF
 
