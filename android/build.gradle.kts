@@ -19,14 +19,3 @@ subprojects {
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
-
-// flutter_pcm_sound 3.3.3 uses compileSdk 33; its Android dependencies require 34+.
-subprojects {
-    if (name == "flutter_pcm_sound") {
-        afterEvaluate {
-            extensions.configure<com.android.build.api.dsl.LibraryExtension> {
-                compileSdk = 35
-            }
-        }
-    }
-}
