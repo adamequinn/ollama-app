@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ "1.2.3" ]
+    branches: [ "1.2.3", "upgrade/**" ]
   workflow_dispatch:
 
 jobs:
@@ -18,15 +18,30 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Set up Flutter 3.29.3
+      - name: Set up Flutter 3.50.3
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.29.3"
+          flutter-version: "3.50.3"
           channel: "stable"
           cache: true
 
       - name: Install Dart dependencies
         run: flutter pub get
+
+      - name: Capture dependency versions
+        run: |
+          flutter --version
+          flutter pub outdated --no-color > dependency-outdated.txt || true
+          cat dependency-outdated.txt
+
+      - name: Upload resolved dependencies
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-report
+          path: |
+            pubspec.lock
+            dependency-outdated.txt
 
       - name: Build release APK
         run: flutter build apk --release
