@@ -20,12 +20,12 @@ tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
 
-// flutter_pcm_sound 3.3.3 pins compileSdk 33.
+// These plugins pin compileSdk below the level required by their dependencies.
 subprojects {
-    if (name == "flutter_pcm_sound") {
+    if (name == "flutter_pcm_sound" || name == "file_picker") {
         afterEvaluate {
             extensions.configure<com.android.build.api.dsl.LibraryExtension> {
-                compileSdk = 35
+                compileSdk = 36
             }
         }
     }
