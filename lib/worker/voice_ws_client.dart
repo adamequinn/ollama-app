@@ -13,6 +13,7 @@ enum VoiceWsState {
   connecting,
   listening,
   userSpeaking,
+  thinking,
   aiSpeaking,
   disconnected,
 }
@@ -215,6 +216,8 @@ class VoiceWsClient {
             _transitionToListeningAfterPlayback();
           } else if (srvState == 'user_speaking') {
             _setState(VoiceWsState.userSpeaking);
+          } else if (srvState == 'thinking') {
+            _setState(VoiceWsState.thinking);
           } else if (srvState == 'speaking') {
             _setState(VoiceWsState.aiSpeaking);
           }

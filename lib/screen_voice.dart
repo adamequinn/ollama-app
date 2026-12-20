@@ -86,7 +86,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     if (index == -1) return;
 
     final existing = jsonDecode(chats[index]) as Map<String, dynamic>;
-    final List<Map<String, String>> serialized = [];
+    final List> serialized = [];
     for (final msg in messages.reversed) {
       if (msg is types.TextMessage) {
         serialized.add({
@@ -199,7 +199,6 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     });
   }
 
-
   Future<void> _startMicForegroundService() async {
     final micStatus = await Permission.microphone.request();
     if (!micStatus.isGranted) return;
@@ -275,15 +274,20 @@ class _ScreenVoiceState extends State<ScreenVoice> {
         ? 2.3
         : _wsState == VoiceWsState.aiSpeaking
             ? 2.0
-            : _wsState == VoiceWsState.listening
-                ? 1.7
-                : 1.4;
+            : _wsState == VoiceWsState.thinking
+                ? 1.85
+                : _wsState == VoiceWsState.listening
+                    ? 1.7
+                    : 1.4;
 
     IconData? stateIcon;
     String stateKey = "idle";
     if (_wsState == VoiceWsState.connecting) {
       stateIcon = Icons.auto_awesome_rounded;
       stateKey = "connecting";
+    } else if (_wsState == VoiceWsState.thinking) {
+      stateIcon = Icons.hourglass_top_rounded;
+      stateKey = "thinking";
     } else if (_wsState == VoiceWsState.aiSpeaking) {
       stateIcon = Icons.volume_up_rounded;
       stateKey = "speaking";
@@ -359,9 +363,13 @@ class _ScreenVoiceState extends State<ScreenVoice> {
                         text.isEmpty
                             ? (_wsState == VoiceWsState.connecting
                                 ? "Connecting to voice server..."
-                                : _wsState == VoiceWsState.listening
-                                    ? "Listening..."
-                                    : "Tap orb to connect")
+                                : _wsState == VoiceWsState.userSpeaking
+                                    ? "Hearing you..."
+                                    : _wsState == VoiceWsState.thinking
+                                        ? "Thinking..."
+                                        : _wsState == VoiceWsState.listening
+                                            ? "Listening..."
+                                            : "Tap orb to connect")
                             : text,
                         textAlign: TextAlign.center,
                         overflow: TextOverflow.fade,
@@ -436,10 +444,19 @@ class _ScreenVoiceState extends State<ScreenVoice> {
                             padding: const EdgeInsets.only(left: 16, right: 16),
                             child: Center(
                               child: Text(
-                                aiText,
+                                aiText.isEmpty &&
+                                        _wsState == VoiceWsState.thinking
+                                    ? "Thinking..."
+                                    : aiText,
                                 textAlign: TextAlign.center,
                                 overflow: TextOverflow.fade,
-                                style: const TextStyle(fontFamily: "monospace"),
+                                style: TextStyle(
+                                  fontFamily: "monospace",
+                                  color: aiText.isEmpty &&
+                                          _wsState == VoiceWsState.thinking
+                                      ? Colors.grey
+                                      : null,
+                                ),
                               ),
                             ),
                           ),
