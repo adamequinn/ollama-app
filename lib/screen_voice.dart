@@ -86,7 +86,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
     if (index == -1) return;
 
     final existing = jsonDecode(chats[index]) as Map<String, dynamic>;
-    final List> serialized = [];
+    final List<Map<String, dynamic>> serialized = [];
     for (final msg in messages.reversed) {
       if (msg is types.TextMessage) {
         serialized.add({
