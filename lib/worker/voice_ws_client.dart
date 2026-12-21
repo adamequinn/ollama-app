@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -26,6 +27,7 @@ class VoiceWsClient {
   final void Function(VoiceWsState state)? onStateChanged;
   final void Function(String role, String text)? onTranscript;
   final void Function(String error)? onError;
+  final bool diagnosticLogging;
 
   WebSocketChannel? _channel;
   final AudioRecorder _recorder = AudioRecorder();
@@ -33,6 +35,15 @@ class VoiceWsClient {
   StreamSubscription<dynamic>? _wsSub;
   Timer? _drainTimer;
   Timer? _routeCheckTimer;
+  Timer? _captureTimer;
+  DateTime? _lastPcmAt;
+  int _pcmChunks = 0;
+  int _pcmBytes = 0;
+  int _sendFailures = 0;
+  double _peakRms = 0;
+  int _restartAttempts = 0;
+  bool _restartingMic = false;
+  int _micGeneration = 0;
 
   VoiceWsState _state = VoiceWsState.disconnected;
   bool _stopped = false;
@@ -47,7 +58,12 @@ class VoiceWsClient {
     this.onStateChanged,
     this.onTranscript,
     this.onError,
+    this.diagnosticLogging = false,
   });
+
+  void _log(String message) {
+    if (diagnosticLogging) debugPrint('VoiceCapture $message');
+  }
 
   VoiceWsState get state => _state;
   String get audioRoute => _currentAudioRoute;
@@ -61,6 +77,7 @@ class VoiceWsClient {
   void _sendAudioRouteUpdate(String route) {
     if (_stopped || _channel == null || route == _currentAudioRoute) return;
     _currentAudioRoute = route;
+    _log('route_changed route=$route state=$_state');
     _channel!.sink.add(jsonEncode({
       'type': 'config',
       'audio_route': route,
@@ -79,7 +96,10 @@ class VoiceWsClient {
   }
 
   Future<void> _startMicStream() async {
+    final generation = ++_micGeneration;
+    _log('recorder_start route=$_currentAudioRoute generation=$generation');
     await _micSub?.cancel();
+    _micSub = null;
     if (await _recorder.isRecording()) {
       await _recorder.stop();
     }
@@ -99,11 +119,46 @@ class VoiceWsClient {
       ),
     );
 
+    if (_stopped || generation != _micGeneration) {
+      await _recorder.stop();
+      return;
+    }
+    _lastPcmAt = DateTime.now();
     _micSub = micStream.listen((Uint8List pcmBytes) {
+      if (generation != _micGeneration) return;
+      _lastPcmAt = DateTime.now();
+      _pcmChunks++;
+      _pcmBytes += pcmBytes.length;
+      if (diagnosticLogging && pcmBytes.length >= 2) {
+        final samples = ByteData.sublistView(pcmBytes);
+        double sum = 0;
+        final count = pcmBytes.length ~/ 2;
+        for (var i = 0; i < count; i++) {
+          final sample = samples.getInt16(i * 2, Endian.little) / 32768.0;
+          sum += sample * sample;
+        }
+        _peakRms = math.max(_peakRms, math.sqrt(sum / count));
+      }
       if (!_stopped && _channel != null) {
-        _channel!.sink.add(pcmBytes);
+        try {
+          _channel!.sink.add(pcmBytes);
+        } catch (error) {
+          _sendFailures++;
+          _log('send_error error=$error');
+          onError?.call('Audio connection failed. Reopen voice mode.');
+          unawaited(stop());
+        }
+      }
+    }, onError: (Object error) {
+      _log('recorder_error generation=$generation error=$error');
+      unawaited(_recoverMic('stream_error'));
+    }, onDone: () {
+      _log('recorder_done generation=$generation');
+      if (!_stopped && generation == _micGeneration) {
+        unawaited(_recoverMic('stream_done'));
       }
     });
+    _log('recorder_ready generation=$generation');
 
     // Re-check route 500ms after stream starts in case manageBluetooth enabled SCO
     _routeCheckTimer?.cancel();
@@ -115,12 +170,51 @@ class VoiceWsClient {
     });
   }
 
+  Future<void> _recoverMic(String reason) async {
+    if (_stopped || _restartingMic) return;
+    if (_restartAttempts >= 2) {
+      _log('recovery_exhausted reason=$reason');
+      onError?.call('Microphone stopped sending audio. Reopen voice mode.');
+      await stop();
+      return;
+    }
+    _restartingMic = true;
+    _restartAttempts++;
+    _log('recovery_start reason=$reason attempt=$_restartAttempts');
+    try {
+      await _startMicStream();
+      _log('recovery_ready attempt=$_restartAttempts');
+    } catch (error) {
+      _log('recovery_error error=$error');
+      onError?.call('Microphone restart failed. Reopen voice mode.');
+      await stop();
+    } finally {
+      _restartingMic = false;
+    }
+  }
+
+  void _checkCapture() {
+    if (_stopped) return;
+    final now = DateTime.now();
+    final age = _lastPcmAt == null ? -1 : now.difference(_lastPcmAt!).inSeconds;
+    _log('window route=$_currentAudioRoute state=$_state '
+        'chunks=$_pcmChunks bytes=$_pcmBytes rms_max=${_peakRms.toStringAsFixed(5)} '
+        'seconds_since_pcm=$age send_failures=$_sendFailures');
+    if (_pcmChunks > 0) _restartAttempts = 0;
+    _pcmChunks = 0;
+    _pcmBytes = 0;
+    _peakRms = 0;
+    if (age >= 8) unawaited(_recoverMic('no_pcm_for_${age}s'));
+  }
+
   Future<void> start() async {
     _stopped = false;
     _setState(VoiceWsState.connecting);
 
     try {
       await _initPcm();
+
+      await AudioRouteHelper.setDiagnosticLogging(diagnosticLogging);
 
       _currentAudioRoute = await AudioRouteHelper.getCurrentRoute();
 
@@ -145,7 +239,7 @@ class VoiceWsClient {
           if (!_stopped) stop();
         },
         onError: (err) {
-          debugPrint('VoiceWsClient stream error: $err');
+          _log('socket_error error=$err');
           onError?.call(err.toString());
           if (!_stopped) stop();
         },
@@ -158,9 +252,10 @@ class VoiceWsClient {
       }
 
       await _startMicStream();
+      _captureTimer = Timer.periodic(const Duration(seconds: 5), (_) => _checkCapture());
       _setState(VoiceWsState.listening);
     } catch (e) {
-      debugPrint('VoiceWsClient start failed: $e');
+      _log('start_failed error=$e');
       onError?.call(e.toString());
       await stop();
     }
@@ -247,6 +342,9 @@ class VoiceWsClient {
     _stopped = true;
     _drainTimer?.cancel();
     _routeCheckTimer?.cancel();
+    _captureTimer?.cancel();
+    _micGeneration++;
+    _log('stop route=$_currentAudioRoute state=$_state');
     _state = VoiceWsState.disconnected;
     AudioRouteHelper.dispose();
 

@@ -86,6 +86,16 @@ class _ScreenSettingsVoiceState extends State<ScreenSettingsVoice> {
                   setState(() {});
                 },
               ),
+              toggle(
+                context,
+                "Voice diagnostic logging",
+                prefs!.getBool("voiceDiagnosticLogging") ?? false,
+                (value) {
+                  selectionHaptic();
+                  prefs!.setBool("voiceDiagnosticLogging", value);
+                  setState(() {});
+                },
+              ),
               button(
                 (prefs!.getString("voiceServerUrl") ?? "").isEmpty
                     ? "ws://192.168.1.121:8000/ws/voice"

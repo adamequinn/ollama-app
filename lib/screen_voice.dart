@@ -166,6 +166,7 @@ class _ScreenVoiceState extends State<ScreenVoice> {
       wsUrl: _resolveVoiceWsUrl(),
       model: model,
       voice: prefs?.getString("kokoroVoice") ?? "af_heart",
+      diagnosticLogging: prefs?.getBool('voiceDiagnosticLogging') ?? false,
       initialHistory: _buildInitialHistory(),
       onStateChanged: (nextState) {
         if (!mounted) return;

@@ -5,6 +5,15 @@ class AudioRouteHelper {
   static const MethodChannel _channel =
       MethodChannel('com.freakurl.apps.ollama/audio_route');
 
+  static Future<void> setDiagnosticLogging(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setDiagnosticLogging', enabled);
+    } on PlatformException {
+      // Older builds do not expose this optional diagnostic method.
+    }
+  }
+
   static Future<String> getCurrentRoute() async {
     if (!Platform.isAndroid) return 'phone';
     try {
