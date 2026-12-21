@@ -213,6 +213,7 @@ class VoiceWsClient {
     _log('window route=$_currentAudioRoute state=$_state '
         'chunks=$_pcmChunks bytes=$_pcmBytes rms_max=${_peakRms.toStringAsFixed(5)} '
         'seconds_since_pcm=$age send_failures=$_sendFailures');
+    if (diagnosticLogging) unawaited(AudioRouteHelper.logRecordingInputs());
     // 16 kHz mono PCM16 should deliver about 160 KB in five seconds. Only
     // restart for a sustained severe shortfall *and* exact digital silence.
     final sparseSilence = _pcmBytes > 0 &&

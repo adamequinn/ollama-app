@@ -29,12 +29,33 @@ class MainActivity : FlutterActivity() {
             } else if (call.method == "setDiagnosticLogging") {
                 diagnosticLogging = call.arguments as? Boolean ?: false
                 result.success(null)
+            } else if (call.method == "logRecordingInputs") {
+                if (diagnosticLogging) logRecordingInputs()
+                result.success(null)
             } else {
                 result.notImplemented()
             }
         }
 
         registerAudioDeviceListener()
+    }
+
+    private fun logRecordingInputs() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        try {
+            val recordings = audioManager.activeRecordingConfigurations
+            Log.i(logTag, "recordings_active count=${recordings.size} " +
+                recordings.joinToString(separator = "; ") { config ->
+                    val input = config.audioDevice
+                    val silenced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) config.isClientSilenced else false
+                    "session=${config.clientAudioSessionId} source=${config.clientAudioSource} " +
+                        "input_type=${input?.type ?: -1} input_id=${input?.id ?: -1} " +
+                        "input_name=${input?.productName ?: "unknown"} " +
+                        "silenced=$silenced rate=${config.clientFormat.sampleRate}"
+                })
+        } catch (error: Exception) {
+            Log.w(logTag, "recordings_query_failed", error)
+        }
     }
 
     private fun detectAudioRoute(): String {

@@ -14,6 +14,15 @@ class AudioRouteHelper {
     }
   }
 
+  static Future<void> logRecordingInputs() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('logRecordingInputs');
+    } on PlatformException {
+      // Diagnostic snapshot must never interrupt the audio stream.
+    }
+  }
+
   static Future<String> getCurrentRoute() async {
     if (!Platform.isAndroid) return 'phone';
     try {
