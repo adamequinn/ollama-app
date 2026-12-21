@@ -44,6 +44,8 @@ class VoiceWsClient {
   int _restartAttempts = 0;
   bool _restartingMic = false;
   int _micGeneration = 0;
+  int _badCaptureWindows = 0;
+  bool _windowHasNonzeroSample = false;
 
   VoiceWsState _state = VoiceWsState.disconnected;
   bool _stopped = false;
@@ -97,6 +99,7 @@ class VoiceWsClient {
 
   Future<void> _startMicStream() async {
     final generation = ++_micGeneration;
+    _badCaptureWindows = 0;
     _log('recorder_start route=$_currentAudioRoute generation=$generation');
     await _micSub?.cancel();
     _micSub = null;
@@ -129,6 +132,16 @@ class VoiceWsClient {
       _lastPcmAt = DateTime.now();
       _pcmChunks++;
       _pcmBytes += pcmBytes.length;
+      // An all-zero stream with too little data can look alive to the no-frame
+      // watchdog. Check for nonzero samples even when logging is disabled.
+      if (!_windowHasNonzeroSample) {
+        for (final byte in pcmBytes) {
+          if (byte != 0) {
+            _windowHasNonzeroSample = true;
+            break;
+          }
+        }
+      }
       if (diagnosticLogging && pcmBytes.length >= 2) {
         final samples = ByteData.sublistView(pcmBytes);
         double sum = 0;
@@ -200,11 +213,29 @@ class VoiceWsClient {
     _log('window route=$_currentAudioRoute state=$_state '
         'chunks=$_pcmChunks bytes=$_pcmBytes rms_max=${_peakRms.toStringAsFixed(5)} '
         'seconds_since_pcm=$age send_failures=$_sendFailures');
-    if (_pcmChunks > 0) _restartAttempts = 0;
+    // 16 kHz mono PCM16 should deliver about 160 KB in five seconds. Only
+    // restart for a sustained severe shortfall *and* exact digital silence.
+    final sparseSilence = _pcmBytes > 0 &&
+        _pcmBytes < 40000 && !_windowHasNonzeroSample;
+    if (sparseSilence) {
+      _badCaptureWindows++;
+      _log('sparse_silence window=$_badCaptureWindows bytes=$_pcmBytes');
+    } else {
+      _badCaptureWindows = 0;
+      if (_pcmBytes >= 40000 || _windowHasNonzeroSample) {
+        _restartAttempts = 0;
+      }
+    }
     _pcmChunks = 0;
     _pcmBytes = 0;
     _peakRms = 0;
-    if (age >= 8) unawaited(_recoverMic('no_pcm_for_${age}s'));
+    _windowHasNonzeroSample = false;
+    if (age >= 8) {
+      unawaited(_recoverMic('no_pcm_for_${age}s'));
+    } else if (_badCaptureWindows >= 3) {
+      _badCaptureWindows = 0;
+      unawaited(_recoverMic('sparse_zero_pcm'));
+    }
   }
 
   Future<void> start() async {
