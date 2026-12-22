@@ -32,6 +32,24 @@ class MainActivity : FlutterActivity() {
             } else if (call.method == "logRecordingInputs") {
                 if (diagnosticLogging) logRecordingInputs()
                 result.success(null)
+            } else if (call.method == "getRecordingInput") {
+                try {
+                    val recordings = (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                        .activeRecordingConfigurations
+                    val recording = recordings.firstOrNull {
+                        it.clientAudioSource == android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION &&
+                            it.clientFormat.sampleRate == 16000
+                    }
+                    val input = recording?.audioDevice
+                    result.success(if (recording == null || input == null) null else mapOf(
+                        "type" to input.type,
+                        "name" to input.productName.toString(),
+                        "silenced" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && recording.isClientSilenced)
+                    ))
+                } catch (error: Exception) {
+                    Log.w(logTag, "recording_input_query_failed", error)
+                    result.success(null)
+                }
             } else {
                 result.notImplemented()
             }

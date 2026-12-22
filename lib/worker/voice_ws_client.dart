@@ -46,6 +46,10 @@ class VoiceWsClient {
   int _micGeneration = 0;
   int _badCaptureWindows = 0;
   bool _windowHasNonzeroSample = false;
+  bool _managedBluetooth = false;
+  bool _checkingInput = false;
+  int _phoneInputChecks = 0;
+  bool _phoneFallbackReported = false;
 
   VoiceWsState _state = VoiceWsState.disconnected;
   bool _stopped = false;
@@ -117,7 +121,7 @@ class VoiceWsClient {
         autoGain: true,
         androidConfig: AndroidRecordConfig(
           audioSource: AndroidAudioSource.voiceCommunication,
-          manageBluetooth: false,
+          manageBluetooth: _managedBluetooth,
         ),
       ),
     );
@@ -173,12 +177,11 @@ class VoiceWsClient {
     });
     _log('recorder_ready generation=$generation');
 
-    // Re-check route 500ms after stream starts in case manageBluetooth enabled SCO
+    // Re-check available devices after the recorder has started.
     _routeCheckTimer?.cancel();
     _routeCheckTimer = Timer(const Duration(milliseconds: 500), () async {
       if (!_stopped) {
-        final route = await AudioRouteHelper.getCurrentRoute();
-        _sendAudioRouteUpdate(route);
+        await _checkRecordingInput();
       }
     });
   }
@@ -206,6 +209,54 @@ class VoiceWsClient {
     }
   }
 
+  Future<void> _checkRecordingInput() async {
+    if (_stopped || _restartingMic || _checkingInput) return;
+    _checkingInput = true;
+    try {
+      final desired = await AudioRouteHelper.getCurrentRoute();
+      final input = await AudioRouteHelper.getRecordingInput();
+      if (_stopped || input == null) return;
+      _log('recording_input desired=$desired name=${input.name} '
+          'bluetooth=${input.bluetooth} silenced=${input.silenced} '
+          'manage_bluetooth=$_managedBluetooth');
+      if (desired != 'bluetooth') {
+        _phoneInputChecks = 0;
+        _sendAudioRouteUpdate('phone');
+        return;
+      }
+      if (input.bluetooth && !input.silenced) {
+        _phoneInputChecks = 0;
+        _phoneFallbackReported = false;
+        _sendAudioRouteUpdate('bluetooth');
+        return;
+      }
+      if (input.bluetooth) return; // A silenced input needs separate diagnosis.
+      _phoneInputChecks++;
+      _sendAudioRouteUpdate('phone');
+      if (!_managedBluetooth && _phoneInputChecks >= 2) {
+        _managedBluetooth = true;
+        _phoneInputChecks = 0;
+        _log('bluetooth_input_retry actual=${input.name}');
+        _restartingMic = true;
+        try {
+          await _startMicStream();
+        } finally {
+          _restartingMic = false;
+        }
+      } else if (_managedBluetooth && _phoneInputChecks >= 2 &&
+          !_phoneFallbackReported) {
+        _phoneFallbackReported = true;
+        _sendAudioRouteUpdate('phone');
+        onError?.call('Bluetooth microphone unavailable; using phone microphone.');
+        _log('bluetooth_input_fallback actual=${input.name}');
+      }
+    } catch (error) {
+      _log('recording_input_check_failed error=$error');
+    } finally {
+      _checkingInput = false;
+    }
+  }
+
   void _checkCapture() {
     if (_stopped) return;
     final now = DateTime.now();
@@ -214,6 +265,7 @@ class VoiceWsClient {
         'chunks=$_pcmChunks bytes=$_pcmBytes rms_max=${_peakRms.toStringAsFixed(5)} '
         'seconds_since_pcm=$age send_failures=$_sendFailures');
     if (diagnosticLogging) unawaited(AudioRouteHelper.logRecordingInputs());
+    unawaited(_checkRecordingInput());
     // 16 kHz mono PCM16 should deliver about 160 KB in five seconds. Only
     // restart for a sustained severe shortfall *and* exact digital silence.
     final sparseSilence = _pcmBytes > 0 &&
@@ -262,7 +314,11 @@ class VoiceWsClient {
       }));
 
       AudioRouteHelper.listenForRouteChanges((newRoute) {
-        _sendAudioRouteUpdate(newRoute);
+        if (newRoute == 'phone') {
+          _sendAudioRouteUpdate('phone');
+        } else {
+          unawaited(_checkRecordingInput());
+        }
       });
 
       _wsSub = _channel!.stream.listen(
