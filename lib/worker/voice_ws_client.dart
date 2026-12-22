@@ -112,7 +112,7 @@ class VoiceWsClient {
     }
 
     final micStream = await _recorder.startStream(
-      const RecordConfig(
+      RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: 16000,
         numChannels: 1,
