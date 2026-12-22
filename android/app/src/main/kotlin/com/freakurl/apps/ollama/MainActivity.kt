@@ -53,6 +53,13 @@ class MainActivity : FlutterActivity() {
         registerAudioDeviceListener()
     }
 
+    private fun restoreAudioMode(audioManager: AudioManager) {
+        previousAudioMode?.let {
+            audioManager.mode = it
+            previousAudioMode = null
+        }
+    }
+
     private fun startBluetoothAudio(): String {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -75,11 +82,18 @@ class MainActivity : FlutterActivity() {
                         "bt_comm_device ok=$ok type=${btDevice.type} id=${btDevice.id} name=${btDevice.productName}"
                     )
                 }
-                if (ok) "bluetooth" else "phone"
+                if (ok) {
+                    "bluetooth"
+                } else {
+                    audioManager.clearCommunicationDevice()
+                    restoreAudioMode(audioManager)
+                    "phone"
+                }
             } else {
                 audioManager.clearCommunicationDevice()
+                restoreAudioMode(audioManager)
                 if (diagnosticLogging) {
-                    Log.i(logTag, "bt_comm_device none_available count=${devices.size}")
+                    Log.i(logTag, "bt_comm_device none_available count=${devices.size} -> normal mode")
                 }
                 "phone"
             }
@@ -94,6 +108,8 @@ class MainActivity : FlutterActivity() {
                 if (diagnosticLogging) Log.i(logTag, "bt_sco_legacy started")
                 "bluetooth"
             } else {
+                restoreAudioMode(audioManager)
+                if (diagnosticLogging) Log.i(logTag, "bt_sco_legacy none_available -> normal mode")
                 "phone"
             }
         }
@@ -114,10 +130,7 @@ class MainActivity : FlutterActivity() {
                 if (diagnosticLogging) Log.i(logTag, "bt_sco_legacy stopped")
             }
 
-            previousAudioMode?.let {
-                audioManager.mode = it
-                previousAudioMode = null
-            }
+            restoreAudioMode(audioManager)
         } catch (error: Exception) {
             Log.w(logTag, "bt_audio_stop_failed", error)
         }
