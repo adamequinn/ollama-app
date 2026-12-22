@@ -16,83 +16,163 @@ class MainActivity : FlutterActivity() {
     private val channelName = "com.freakurl.apps.ollama/audio_route"
     private var methodChannel: MethodChannel? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var previousAudioMode: Int? = null
+    private var scoStartedLegacy = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
 
         methodChannel?.setMethodCallHandler { call, result ->
-            if (call.method == "getAudioRoute") {
-                val route = detectAudioRoute()
-                if (diagnosticLogging) Log.i(logTag, "route_query route=$route")
-                result.success(route)
-            } else if (call.method == "setDiagnosticLogging") {
-                diagnosticLogging = call.arguments as? Boolean ?: false
-                result.success(null)
-            } else if (call.method == "logRecordingInputs") {
-                if (diagnosticLogging) logRecordingInputs()
-                result.success(null)
-            } else if (call.method == "getRecordingInput") {
-                try {
-                    val recordings = (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
-                        .activeRecordingConfigurations
-                    val recording = recordings.firstOrNull {
-                        it.clientAudioSource == android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION &&
-                            it.clientFormat.sampleRate == 16000
-                    }
-                    val input = recording?.audioDevice
-                    result.success(if (recording == null || input == null) null else mapOf(
-                        "type" to input.type,
-                        "name" to input.productName.toString(),
-                        "silenced" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && recording.isClientSilenced)
-                    ))
-                } catch (error: Exception) {
-                    Log.w(logTag, "recording_input_query_failed", error)
+            when (call.method) {
+                "getAudioRoute" -> {
+                    val route = detectAudioRoute()
+                    if (diagnosticLogging) Log.i(logTag, "route_query route=$route")
+                    result.success(route)
+                }
+                "startBluetoothAudio" -> {
+                    val route = startBluetoothAudio()
+                    result.success(route)
+                }
+                "stopBluetoothAudio" -> {
+                    stopBluetoothAudio()
                     result.success(null)
                 }
-            } else {
-                result.notImplemented()
+                "setDiagnosticLogging" -> {
+                    diagnosticLogging = call.arguments as? Boolean ?: false
+                    result.success(null)
+                }
+                "logRecordingInputs" -> {
+                    if (diagnosticLogging) logRecordingInputs()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
         }
 
         registerAudioDeviceListener()
     }
 
+    private fun startBluetoothAudio(): String {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+        if (previousAudioMode == null) {
+            previousAudioMode = audioManager.mode
+        }
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val devices = audioManager.availableCommunicationDevices
+            val btDevice = devices.firstOrNull { device ->
+                device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+            if (btDevice != null) {
+                val ok = audioManager.setCommunicationDevice(btDevice)
+                if (diagnosticLogging) {
+                    Log.i(
+                        logTag,
+                        "bt_comm_device ok=$ok type=${btDevice.type} id=${btDevice.id} name=${btDevice.productName}"
+                    )
+                }
+                if (ok) "bluetooth" else "phone"
+            } else {
+                audioManager.clearCommunicationDevice()
+                if (diagnosticLogging) {
+                    Log.i(logTag, "bt_comm_device none_available count=${devices.size}")
+                }
+                "phone"
+            }
+        } else {
+            val hasBtMic = hasBluetoothInput(audioManager)
+            if (hasBtMic) {
+                @Suppress("DEPRECATION")
+                audioManager.startBluetoothSco()
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoOn = true
+                scoStartedLegacy = true
+                if (diagnosticLogging) Log.i(logTag, "bt_sco_legacy started")
+                "bluetooth"
+            } else {
+                "phone"
+            }
+        }
+    }
+
+    private fun stopBluetoothAudio() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+                if (diagnosticLogging) Log.i(logTag, "bt_comm_device cleared")
+            } else if (scoStartedLegacy) {
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoOn = false
+                @Suppress("DEPRECATION")
+                audioManager.stopBluetoothSco()
+                scoStartedLegacy = false
+                if (diagnosticLogging) Log.i(logTag, "bt_sco_legacy stopped")
+            }
+
+            previousAudioMode?.let {
+                audioManager.mode = it
+                previousAudioMode = null
+            }
+        } catch (error: Exception) {
+            Log.w(logTag, "bt_audio_stop_failed", error)
+        }
+    }
+
     private fun logRecordingInputs() {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         try {
             val recordings = audioManager.activeRecordingConfigurations
-            Log.i(logTag, "recordings_active count=${recordings.size} " +
-                recordings.joinToString(separator = "; ") { config ->
-                    val input = config.audioDevice
-                    val silenced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) config.isClientSilenced else false
-                    "session=${config.clientAudioSessionId} source=${config.clientAudioSource} " +
-                        "input_type=${input?.type ?: -1} input_id=${input?.id ?: -1} " +
-                        "input_name=${input?.productName ?: "unknown"} " +
-                        "silenced=$silenced rate=${config.clientFormat.sampleRate}"
-                })
+            Log.i(
+                logTag,
+                "recordings_active count=${recordings.size} " +
+                    recordings.joinToString(separator = "; ") { config ->
+                        val input = config.audioDevice
+                        val silenced =
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) config.isClientSilenced else false
+                        "session=${config.clientAudioSessionId} source=${config.clientAudioSource} " +
+                            "input_type=${input?.type ?: -1} input_id=${input?.id ?: -1} " +
+                            "input_name=${input?.productName ?: "unknown"} " +
+                            "silenced=$silenced rate=${config.clientFormat.sampleRate}"
+                    }
+            )
         } catch (error: Exception) {
             Log.w(logTag, "recordings_query_failed", error)
+        }
+    }
+
+    private fun hasBluetoothInput(audioManager: AudioManager): Boolean {
+        val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        return inputs.any { device ->
+            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
         }
     }
 
     private fun detectAudioRoute(): String {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val active = audioManager.communicationDevice
+            if (active != null &&
+                (active.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    active.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            ) {
+                return "bluetooth"
+            }
+        }
+
         @Suppress("DEPRECATION")
         if (audioManager.isBluetoothScoOn) {
             return "bluetooth"
         }
 
-        val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-        val hasBtMic = inputs.any { device ->
-            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
-        }
-
-        // This reports an available Bluetooth input, not the recorder's selected input.
-        return if (hasBtMic) "bluetooth" else "phone"
+        return if (hasBluetoothInput(audioManager)) "bluetooth" else "phone"
     }
 
     private fun registerAudioDeviceListener() {
@@ -100,13 +180,17 @@ class MainActivity : FlutterActivity() {
         audioDeviceCallback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                 val route = detectAudioRoute()
-                if (diagnosticLogging) Log.i(logTag, "input_devices_added types=${addedDevices?.map { it.type }} route=$route")
+                if (diagnosticLogging) {
+                    Log.i(logTag, "input_devices_added types=${addedDevices?.map { it.type }} route=$route")
+                }
                 methodChannel?.invokeMethod("onAudioRouteChanged", route)
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
                 val route = detectAudioRoute()
-                if (diagnosticLogging) Log.i(logTag, "input_devices_removed types=${removedDevices?.map { it.type }} route=$route")
+                if (diagnosticLogging) {
+                    Log.i(logTag, "input_devices_removed types=${removedDevices?.map { it.type }} route=$route")
+                }
                 methodChannel?.invokeMethod("onAudioRouteChanged", route)
             }
         }
@@ -114,6 +198,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopBluetoothAudio()
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioDeviceCallback?.let { audioManager.unregisterAudioDeviceCallback(it) }
         super.onDestroy()

@@ -46,10 +46,6 @@ class VoiceWsClient {
   int _micGeneration = 0;
   int _badCaptureWindows = 0;
   bool _windowHasNonzeroSample = false;
-  bool _managedBluetooth = false;
-  bool _checkingInput = false;
-  int _phoneInputChecks = 0;
-  bool _phoneFallbackReported = false;
 
   VoiceWsState _state = VoiceWsState.disconnected;
   bool _stopped = false;
@@ -84,6 +80,9 @@ class VoiceWsClient {
     if (_stopped || _channel == null || route == _currentAudioRoute) return;
     _currentAudioRoute = route;
     _log('route_changed route=$route state=$_state');
+    if (route == 'bluetooth') {
+      unawaited(AudioRouteHelper.startBluetoothAudio());
+    }
     _channel!.sink.add(jsonEncode({
       'type': 'config',
       'audio_route': route,
@@ -112,7 +111,7 @@ class VoiceWsClient {
     }
 
     final micStream = await _recorder.startStream(
-      RecordConfig(
+      const RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: 16000,
         numChannels: 1,
@@ -121,7 +120,7 @@ class VoiceWsClient {
         autoGain: true,
         androidConfig: AndroidRecordConfig(
           audioSource: AndroidAudioSource.voiceCommunication,
-          manageBluetooth: _managedBluetooth,
+          manageBluetooth: false,
         ),
       ),
     );
@@ -136,8 +135,6 @@ class VoiceWsClient {
       _lastPcmAt = DateTime.now();
       _pcmChunks++;
       _pcmBytes += pcmBytes.length;
-      // An all-zero stream with too little data can look alive to the no-frame
-      // watchdog. Check for nonzero samples even when logging is disabled.
       if (!_windowHasNonzeroSample) {
         for (final byte in pcmBytes) {
           if (byte != 0) {
@@ -177,11 +174,11 @@ class VoiceWsClient {
     });
     _log('recorder_ready generation=$generation');
 
-    // Re-check available devices after the recorder has started.
     _routeCheckTimer?.cancel();
     _routeCheckTimer = Timer(const Duration(milliseconds: 500), () async {
       if (!_stopped) {
-        await _checkRecordingInput();
+        final route = await AudioRouteHelper.getCurrentRoute();
+        _sendAudioRouteUpdate(route);
       }
     });
   }
@@ -209,54 +206,6 @@ class VoiceWsClient {
     }
   }
 
-  Future<void> _checkRecordingInput() async {
-    if (_stopped || _restartingMic || _checkingInput) return;
-    _checkingInput = true;
-    try {
-      final desired = await AudioRouteHelper.getCurrentRoute();
-      final input = await AudioRouteHelper.getRecordingInput();
-      if (_stopped || input == null) return;
-      _log('recording_input desired=$desired name=${input.name} '
-          'bluetooth=${input.bluetooth} silenced=${input.silenced} '
-          'manage_bluetooth=$_managedBluetooth');
-      if (desired != 'bluetooth') {
-        _phoneInputChecks = 0;
-        _sendAudioRouteUpdate('phone');
-        return;
-      }
-      if (input.bluetooth && !input.silenced) {
-        _phoneInputChecks = 0;
-        _phoneFallbackReported = false;
-        _sendAudioRouteUpdate('bluetooth');
-        return;
-      }
-      if (input.bluetooth) return; // A silenced input needs separate diagnosis.
-      _phoneInputChecks++;
-      _sendAudioRouteUpdate('phone');
-      if (!_managedBluetooth && _phoneInputChecks >= 2) {
-        _managedBluetooth = true;
-        _phoneInputChecks = 0;
-        _log('bluetooth_input_retry actual=${input.name}');
-        _restartingMic = true;
-        try {
-          await _startMicStream();
-        } finally {
-          _restartingMic = false;
-        }
-      } else if (_managedBluetooth && _phoneInputChecks >= 2 &&
-          !_phoneFallbackReported) {
-        _phoneFallbackReported = true;
-        _sendAudioRouteUpdate('phone');
-        onError?.call('Bluetooth microphone unavailable; using phone microphone.');
-        _log('bluetooth_input_fallback actual=${input.name}');
-      }
-    } catch (error) {
-      _log('recording_input_check_failed error=$error');
-    } finally {
-      _checkingInput = false;
-    }
-  }
-
   void _checkCapture() {
     if (_stopped) return;
     final now = DateTime.now();
@@ -265,9 +214,6 @@ class VoiceWsClient {
         'chunks=$_pcmChunks bytes=$_pcmBytes rms_max=${_peakRms.toStringAsFixed(5)} '
         'seconds_since_pcm=$age send_failures=$_sendFailures');
     if (diagnosticLogging) unawaited(AudioRouteHelper.logRecordingInputs());
-    unawaited(_checkRecordingInput());
-    // 16 kHz mono PCM16 should deliver about 160 KB in five seconds. Only
-    // restart for a sustained severe shortfall *and* exact digital silence.
     final sparseSilence = _pcmBytes > 0 &&
         _pcmBytes < 40000 && !_windowHasNonzeroSample;
     if (sparseSilence) {
@@ -300,7 +246,12 @@ class VoiceWsClient {
 
       await AudioRouteHelper.setDiagnosticLogging(diagnosticLogging);
 
-      _currentAudioRoute = await AudioRouteHelper.getCurrentRoute();
+      // Explicitly route communication audio to Bluetooth (if connected) before
+      // opening the recorder stream.
+      _currentAudioRoute = await AudioRouteHelper.startBluetoothAudio();
+      if (_currentAudioRoute == 'bluetooth') {
+        await Future.delayed(const Duration(milliseconds: 300));
+      }
 
       _channel = WebSocketChannel.connect(Uri.parse(wsUrl));
       await _channel!.ready;
@@ -314,11 +265,7 @@ class VoiceWsClient {
       }));
 
       AudioRouteHelper.listenForRouteChanges((newRoute) {
-        if (newRoute == 'phone') {
-          _sendAudioRouteUpdate('phone');
-        } else {
-          unawaited(_checkRecordingInput());
-        }
+        _sendAudioRouteUpdate(newRoute);
       });
 
       _wsSub = _channel!.stream.listen(
@@ -366,7 +313,6 @@ class VoiceWsClient {
       _setState(VoiceWsState.listening);
       return;
     }
-    // Wait until buffered 24kHz PCM finishes playing, then return to listening
     final waitMs = ((_remainingFrames / 24000.0) * 1000).round().clamp(150, 4000);
     _drainTimer = Timer(Duration(milliseconds: waitMs), () {
       if (!_stopped && _state == VoiceWsState.aiSpeaking) {
@@ -441,6 +387,8 @@ class VoiceWsClient {
       await _recorder.stop();
       await _recorder.dispose();
     } catch (_) {}
+
+    await AudioRouteHelper.stopBluetoothAudio();
 
     try {
       await _wsSub?.cancel();

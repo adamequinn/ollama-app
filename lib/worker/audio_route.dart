@@ -23,23 +23,22 @@ class AudioRouteHelper {
     }
   }
 
-  // Null means Android has not yet exposed this recorder's active input.
-  static Future<({bool bluetooth, String name, bool silenced})?>
-      getRecordingInput() async {
-    if (!Platform.isAndroid) return null;
+  static Future<String> startBluetoothAudio() async {
+    if (!Platform.isAndroid) return 'phone';
     try {
-      final input = await _channel.invokeMapMethod<String, dynamic>(
-        'getRecordingInput',
-      );
-      if (input == null) return null;
-      final type = input['type'] as int?;
-      return (
-        bluetooth: type == 7 || type == 26, // SCO or BLE headset input
-        name: (input['name'] ?? 'unknown').toString(),
-        silenced: input['silenced'] == true,
-      );
+      final route = await _channel.invokeMethod<String>('startBluetoothAudio');
+      return (route == 'bluetooth') ? 'bluetooth' : 'phone';
     } on PlatformException {
-      return null;
+      return 'phone';
+    }
+  }
+
+  static Future<void> stopBluetoothAudio() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('stopBluetoothAudio');
+    } on PlatformException {
+      // Ignore on older builds or teardown races.
     }
   }
 
