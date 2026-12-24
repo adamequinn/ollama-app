@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:ollama_app/worker/haptic.dart';
-import 'package:ollama_app/worker/theme.dart';
 
 import '../main.dart';
 import '../screen_settings.dart';
@@ -20,13 +19,38 @@ class _ScreenSettingsVoiceState extends State<ScreenSettingsVoice> {
   bool permissionRecord = false;
 
   static const Map<String, String> kokoroVoices = {
-    "af_heart": "Heart (Female, Warm)",
-    "af_bella": "Bella (Female, Clear)",
-    "af_nicole": "Nicole (Female, Soft)",
-    "am_adam": "Adam (Male, Deep)",
-    "am_michael": "Michael (Male, Neutral)",
-    "bf_emma": "Emma (British Female)",
-    "bm_george": "George (British Male)",
+    // American English - Female
+    "af_heart": "Heart (US Female, Warm)",
+    "af_alloy": "Alloy (US Female)",
+    "af_aoede": "Aoede (US Female)",
+    "af_bella": "Bella (US Female, Clear)",
+    "af_jessica": "Jessica (US Female)",
+    "af_kore": "Kore (US Female)",
+    "af_nicole": "Nicole (US Female, Soft)",
+    "af_nova": "Nova (US Female)",
+    "af_river": "River (US Female)",
+    "af_sarah": "Sarah (US Female)",
+    "af_sky": "Sky (US Female)",
+    // American English - Male
+    "am_adam": "Adam (US Male, Deep)",
+    "am_echo": "Echo (US Male)",
+    "am_eric": "Eric (US Male)",
+    "am_fenrir": "Fenrir (US Male)",
+    "am_liam": "Liam (US Male)",
+    "am_michael": "Michael (US Male, Neutral)",
+    "am_onyx": "Onyx (US Male)",
+    "am_puck": "Puck (US Male)",
+    "am_santa": "Santa (US Male)",
+    // British English - Female
+    "bf_alice": "Alice (UK Female)",
+    "bf_emma": "Emma (UK Female)",
+    "bf_isabella": "Isabella (UK Female)",
+    "bf_lily": "Lily (UK Female)",
+    // British English - Male
+    "bm_daniel": "Daniel (UK Male)",
+    "bm_fable": "Fable (UK Male)",
+    "bm_george": "George (UK Male)",
+    "bm_lewis": "Lewis (UK Male)",
   };
 
   Future<void> load() async {
@@ -43,7 +67,9 @@ class _ScreenSettingsVoiceState extends State<ScreenSettingsVoice> {
 
   @override
   Widget build(BuildContext context) {
-    final currentVoice = prefs!.getString("kokoroVoice") ?? "af_heart";
+    final savedVoice = prefs!.getString("kokoroVoice") ?? "af_heart";
+    final currentVoice =
+        kokoroVoices.containsKey(savedVoice) ? savedVoice : "af_heart";
 
     return WindowBorder(
       color: Theme.of(context).colorScheme.surface,
@@ -137,39 +163,34 @@ class _ScreenSettingsVoiceState extends State<ScreenSettingsVoice> {
                   );
                 },
               ),
-              button(
-                "TTS Voice: ${kokoroVoices[currentVoice] ?? currentVoice}",
-                Icons.record_voice_over_rounded,
-                () {
-                  selectionHaptic();
-                  showModalBottomSheet(
-                    context: context,
-                    builder: (context) => Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      child: Wrap(
-                        spacing: 8.0,
-                        runSpacing: 8.0,
-                        alignment: WrapAlignment.center,
-                        children: kokoroVoices.entries.map((entry) {
-                          final selected = currentVoice == entry.key;
-                          return ChoiceChip(
-                            label: Text(entry.value),
-                            selected: selected,
-                            selectedColor: themeDark().colorScheme.primary,
-                            onSelected: (_) {
-                              selectionHaptic();
-                              prefs!.setString("kokoroVoice", entry.key);
-                              Navigator.of(context).pop();
-                              setState(() {});
-                            },
-                          );
-                        }).toList(),
-                      ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: currentVoice,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: "TTS Voice",
+                  prefixIcon: const Icon(Icons.record_voice_over_rounded),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                items: kokoroVoices.entries.map((entry) {
+                  return DropdownMenuItem<String>(
+                    value: entry.key,
+                    child: Text(
+                      entry.value,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   );
+                }).toList(),
+                onChanged: (value) {
+                  if (value == null) return;
+                  selectionHaptic();
+                  prefs!.setString("kokoroVoice", value);
+                  setState(() {});
                 },
               ),
+              const SizedBox(height: 16),
             ],
           ),
         ),
