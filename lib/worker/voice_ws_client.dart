@@ -50,6 +50,10 @@ class VoiceWsClient {
   VoiceWsState _state = VoiceWsState.disconnected;
   bool _stopped = false;
   int _remainingFrames = 0;
+  int _activeTurnId = -1;
+  int _playbackEpoch = 0;
+  bool _acceptingAudio = false;
+  Future<void> _resetPlayback = Future<void>.value();
   String _currentAudioRoute = 'phone';
 
   VoiceWsClient({
@@ -296,6 +300,32 @@ class VoiceWsClient {
     }
   }
 
+  // Queue resets so a late release cannot tear down a newly initialized player.
+  void _queuePlaybackReset() {
+    final epoch = ++_playbackEpoch;
+    _acceptingAudio = false;
+    _resetPlayback = _resetPlayback.catchError((Object _) {}).then((_) async {
+      if (_stopped || epoch != _playbackEpoch) return;
+      await _flushAudioBuffer();
+    });
+  }
+
+  bool _acceptTurn(Map<String, dynamic> data) {
+    final id = data['turn_id'];
+    // Older servers do not send IDs; keep compatibility with them.
+    if (id is! int) return true;
+    if (id < _activeTurnId) {
+      _log('discard_stale type=${data['type']} turn=$id active=$_activeTurnId');
+      return false;
+    }
+    if (id > _activeTurnId) {
+      _activeTurnId = id;
+      _acceptingAudio = false;
+      _drainTimer?.cancel();
+    }
+    return true;
+  }
+
   Future<void> _flushAudioBuffer() async {
     _drainTimer?.cancel();
     _remainingFrames = 0;
@@ -326,28 +356,41 @@ class VoiceWsClient {
     if (_stopped) return;
 
     if (message is Uint8List) {
-      _drainTimer?.cancel();
-      _setState(VoiceWsState.aiSpeaking);
+      // Server sends raw PCM; the preceding 'speaking' state opens this gate.
+      if (!_acceptingAudio || message.lengthInBytes.isOdd) return;
+      final epoch = _playbackEpoch;
       final int16Data = Int16List.view(
         message.buffer,
         message.offsetInBytes,
         message.lengthInBytes ~/ 2,
       );
-      _remainingFrames += int16Data.length;
-      FlutterPcmSound.feed(PcmArrayInt16.fromList(int16Data));
-      FlutterPcmSound.start();
+      // Wait for a prior clear_audio reset before feeding the new turn.
+      unawaited(_resetPlayback.catchError((Object _) {}).then((_) async {
+        if (_stopped || !_acceptingAudio || epoch != _playbackEpoch) return;
+        _drainTimer?.cancel();
+        _remainingFrames += int16Data.length;
+        _setState(VoiceWsState.aiSpeaking);
+        FlutterPcmSound.feed(PcmArrayInt16.fromList(int16Data));
+        if (_stopped || epoch != _playbackEpoch) return;
+        FlutterPcmSound.start();
+      }));
     } else if (message is String) {
       final data = jsonDecode(message) as Map<String, dynamic>;
+      if (!_acceptTurn(data)) return;
       switch (data['type']) {
         case 'state':
           final srvState = data['state'] as String?;
           if (srvState == 'listening') {
+            _acceptingAudio = false;
             _transitionToListeningAfterPlayback();
           } else if (srvState == 'user_speaking') {
+            _acceptingAudio = false;
             _setState(VoiceWsState.userSpeaking);
           } else if (srvState == 'thinking') {
+            _acceptingAudio = false;
             _setState(VoiceWsState.thinking);
           } else if (srvState == 'speaking') {
+            _acceptingAudio = true;
             _setState(VoiceWsState.aiSpeaking);
           }
           break;
@@ -355,7 +398,7 @@ class VoiceWsClient {
           _setState(VoiceWsState.userSpeaking);
           break;
         case 'clear_audio':
-          unawaited(_flushAudioBuffer());
+          _queuePlaybackReset();
           _setState(VoiceWsState.userSpeaking);
           break;
         case 'transcript':
@@ -374,6 +417,8 @@ class VoiceWsClient {
   Future<void> stop() async {
     if (_stopped) return;
     _stopped = true;
+    _acceptingAudio = false;
+    _playbackEpoch++;
     _drainTimer?.cancel();
     _routeCheckTimer?.cancel();
     _captureTimer?.cancel();
