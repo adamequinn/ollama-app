@@ -20,14 +20,13 @@ import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
 import 'package:uuid/uuid.dart';
 import 'package:http/http.dart' as http;
 
-void setModel(BuildContext context, Function setState) {
+Future<void> setModel(BuildContext context, Function setState) async {
   List<String> models = [];
   List<String> modelsReal = [];
   List<bool> modal = [];
   int usedIndex = -1;
-  int oldIndex = -1;
-  int addIndex = -1;
   bool loaded = false;
+  bool modalOpen = true;
   Function? setModalState;
   desktopTitleVisible = false;
   setState(() {});
@@ -45,17 +44,9 @@ void setModel(BuildContext context, Function setState) {
             (details.capabilities ?? []).contains(llama.Capability.vision));
       }
 
-      addIndex = models.length;
-      // ignore: use_build_context_synchronously
-      models.add(AppLocalizations.of(context)!.modelDialogAddModel);
-      // ignore: use_build_context_synchronously
-      modelsReal.add(AppLocalizations.of(context)!.modelDialogAddModel);
-      modal.add(false);
-
       for (var i = 0; i < modelsReal.length; i++) {
         if (modelsReal[i] == model) {
           usedIndex = i;
-          oldIndex = usedIndex;
         }
       }
       if (prefs!.getBool("modelTags") == null) {
@@ -70,19 +61,21 @@ void setModel(BuildContext context, Function setState) {
         }
       }
       loaded = true;
-      setModalState!(() {});
+      if (modalOpen && setModalState != null) {
+        setModalState!(() {});
+      }
     } catch (_) {
-      setState(() {
-        desktopTitleVisible = true;
-      });
-      // ignore: use_build_context_synchronously
-      Navigator.of(context).pop();
-      // ignore: use_build_context_synchronously
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              // ignore: use_build_context_synchronously
-              AppLocalizations.of(context)!.settingsHostInvalid("timeout")),
-          showCloseIcon: true));
+      if (context.mounted && modalOpen) {
+        modalOpen = false;
+        setState(() {
+          desktopTitleVisible = true;
+        });
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                AppLocalizations.of(context)!.settingsHostInvalid("timeout")),
+            showCloseIcon: true));
+      }
     }
   }
 
@@ -91,216 +84,153 @@ void setModel(BuildContext context, Function setState) {
 
   load();
 
-  var content = StatefulBuilder(builder: (context, setLocalState) {
+  var content = StatefulBuilder(builder: (modalContext, setLocalState) {
     setModalState = setLocalState;
-    return PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, result) async {
-          if (!loaded) return;
-          loaded = false;
-          bool preload = false;
-          if (usedIndex >= 0 && modelsReal[usedIndex] != model) {
-            preload = true;
-            if (prefs!.getBool("resetOnModelSelect") ??
-                true && allowMultipleChats) {
-              messages = [];
-              chatUuid = null;
-            }
-          }
-          model = (usedIndex >= 0) ? modelsReal[usedIndex] : null;
-          chatAllowed = !(model == null);
-          multimodal = (usedIndex >= 0) ? modal[usedIndex] : false;
-          if (model != null) {
-            prefs?.setString("model", model!);
-          } else {
-            prefs?.remove("model");
-          }
-          prefs?.setBool("multimodal", multimodal);
-
-          if (model != null &&
-              preload &&
-              int.parse(prefs!.getString("keepAlive") ?? "300") != 0 &&
-              (prefs!.getBool("preloadModel") ?? true)) {
-            setLocalState(() {});
-            try {
-              // don't use llama client, package doesn't support just loading without content
-              await httpClient
-                  .post(
-                    Uri.parse("$host/api/generate"),
-                    headers: {
-                      "Content-Type": "application/json",
-                      ...(jsonDecode(prefs!.getString("hostHeaders") ?? "{}")
-                          as Map)
-                    }.cast<String, String>(),
-                    body: jsonEncode({
-                      "model": model!,
-                      "keep_alive":
-                          int.parse(prefs!.getString("keepAlive") ?? "300")
-                    }),
-                  )
-                  .timeout(Duration(
-                      seconds: (10.0 *
-                              (prefs!.getDouble("timeoutMultiplier") ?? 1.0))
-                          .round()));
-            } catch (_) {
-              // ignore: use_build_context_synchronously
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  // ignore: use_build_context_synchronously
-                  content: Text(AppLocalizations.of(context)!
-                      .settingsHostInvalid("timeout")),
-                  showCloseIcon: true));
-              setState(() {
-                model = null;
-                chatAllowed = false;
-              });
-            }
-            setState(() {
-              desktopTitleVisible = true;
-            });
-            // ignore: use_build_context_synchronously
-            Navigator.of(context).pop();
-          } else {
-            setState(() {
-              desktopTitleVisible = true;
-            });
-            try {
-              Navigator.of(context).pop();
-            } catch (_) {}
-          }
-        },
-        child: Container(
-            width: desktopLayout(context) ? null : double.infinity,
-            padding: EdgeInsets.only(
-                left: 16,
-                right: 16,
-                top: 16,
-                bottom: desktopLayout(context) ? 16 : 0),
-            child: (!loaded)
-                ? SizedBox(
-                    width: desktopLayout(context) ? 300 : double.infinity,
-                    child: const LinearProgressIndicator())
-                : Column(mainAxisSize: MainAxisSize.min, children: [
-                    Container(
-                        width: desktopLayout(context) ? 300 : double.infinity,
-                        constraints: BoxConstraints(
-                            maxHeight:
-                                MediaQuery.of(context).size.height * 0.4),
-                        child: SingleChildScrollView(
-                            scrollDirection: Axis.vertical,
-                            child: Wrap(
-                              spacing: desktopLayout(context) ? 10.0 : 5.0,
-                              runSpacing:
-                                  desktopFeature(web: true) ? 10.0 : 0.0,
-                              alignment: WrapAlignment.center,
-                              children: List<Widget>.generate(
-                                models.length,
-                                (int index) {
-                                  return ChoiceChip(
-                                    label: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(models[index]),
-                                          ((prefs!.getBool("modelTags") ??
-                                                      false) &&
-                                                  modelsReal[index]
-                                                          .split(":")
-                                                          .length >
-                                                      1)
-                                              ? Text(
-                                                  ":${modelsReal[index].split(":")[1]}",
-                                                  style: const TextStyle(
-                                                      color: Colors.grey))
-                                              : const SizedBox.shrink()
-                                        ]),
-                                    selected: usedIndex == index,
-                                    avatar: (usedIndex == index)
-                                        ? null
-                                        : (addIndex == index)
-                                            ? const Icon(Icons.add_rounded)
-                                            : ((recommendedModels
-                                                    .contains(models[index]))
-                                                ? const Icon(Icons.star_rounded)
-                                                : ((modal[index])
-                                                    ? const Icon(Icons
-                                                        .collections_rounded)
-                                                    : null)),
-                                    checkmarkColor: (usedIndex == index &&
-                                            !(prefs?.getBool(
-                                                    "useDeviceTheme") ??
-                                                false))
-                                        ? ((MediaQuery.of(context)
-                                                    .platformBrightness ==
-                                                Brightness.light)
-                                            ? themeLight().colorScheme.secondary
-                                            : themeDark().colorScheme.secondary)
-                                        : null,
-                                    labelStyle: (usedIndex == index &&
-                                            !(prefs?.getBool(
-                                                    "useDeviceTheme") ??
-                                                false))
-                                        ? TextStyle(
-                                            color: (MediaQuery.of(context)
-                                                        .platformBrightness ==
-                                                    Brightness.light)
-                                                ? themeLight()
-                                                    .colorScheme
-                                                    .secondary
-                                                : themeDark()
-                                                    .colorScheme
-                                                    .secondary)
-                                        : null,
-                                    selectedColor: (prefs
-                                                ?.getBool("useDeviceTheme") ??
-                                            false)
-                                        ? null
-                                        : (MediaQuery.of(context)
-                                                    .platformBrightness ==
-                                                Brightness.light)
-                                            ? themeLight().colorScheme.primary
-                                            : themeDark().colorScheme.primary,
-                                    onSelected: (bool selected) {
-                                      selectionHaptic();
-                                      if (addIndex == index) {
-                                        usedIndex = oldIndex;
-                                        Navigator.of(context).pop();
-                                        addModel(context, setState);
-                                      }
-                                      if (!chatAllowed && model != null) {
-                                        return;
-                                      }
-                                      setLocalState(() {
-                                        usedIndex = selected ? index : -1;
-                                      });
-                                    },
-                                  );
-                                },
-                              ).toList(),
-                            )))
-                  ])));
+    return Container(
+        width: desktopLayout(modalContext) ? null : double.infinity,
+        padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 16,
+            bottom: desktopLayout(modalContext) ? 16 : 0),
+        child: (!loaded)
+            ? SizedBox(
+                width: desktopLayout(modalContext) ? 300 : double.infinity,
+                child: const LinearProgressIndicator())
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                Container(
+                    width: desktopLayout(modalContext) ? 300 : double.infinity,
+                    constraints: BoxConstraints(
+                        maxHeight:
+                            MediaQuery.of(modalContext).size.height * 0.4),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: models.length,
+                      itemBuilder: (itemContext, index) {
+                        final isSelected = usedIndex == index;
+                        final hasTag =
+                            (prefs!.getBool("modelTags") ?? false) &&
+                                modelsReal[index].split(":").length > 1;
+                        return ListTile(
+                          dense: true,
+                          selected: isSelected,
+                          leading: (recommendedModels.contains(models[index]))
+                              ? const Icon(Icons.star_rounded)
+                              : ((modal[index])
+                                  ? const Icon(Icons.collections_rounded)
+                                  : const Icon(Icons.memory_rounded)),
+                          title: Text.rich(
+                            TextSpan(
+                              text: models[index],
+                              children: hasTag
+                                  ? [
+                                      TextSpan(
+                                        text:
+                                            ":${modelsReal[index].split(":")[1]}",
+                                        style:
+                                            const TextStyle(color: Colors.grey),
+                                      ),
+                                    ]
+                                  : [],
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: isSelected
+                              ? const Icon(Icons.check_rounded)
+                              : null,
+                          onTap: () {
+                            selectionHaptic();
+                            if (!chatAllowed && model != null) {
+                              return;
+                            }
+                            Navigator.of(modalContext).pop(index);
+                          },
+                        );
+                      },
+                    ))
+              ]));
   });
 
-  if (desktopLayoutNotRequired(context)) {
-    showDialog(
-        context: context,
-        builder: (context) {
-          return Transform.translate(
-            offset: desktopLayoutRequired(context)
-                ? const Offset(289, 0)
-                : const Offset(0, 0),
-            child: Dialog(
-                surfaceTintColor:
-                    (Theme.of(context).brightness == Brightness.dark)
-                        ? Colors.grey[800]
-                        : null,
-                alignment: desktopLayoutRequired(context)
-                    ? Alignment.topLeft
-                    : Alignment.topCenter,
-                child: content),
-          );
-        });
-  } else {
-    showModalBottomSheet(
-        context: context, builder: (context) => Container(child: content));
+  final int? selectedIndex = desktopLayoutNotRequired(context)
+      ? await showDialog<int>(
+          context: context,
+          builder: (context) {
+            return Transform.translate(
+              offset: desktopLayoutRequired(context)
+                  ? const Offset(289, 0)
+                  : const Offset(0, 0),
+              child: Dialog(
+                  surfaceTintColor:
+                      (Theme.of(context).brightness == Brightness.dark)
+                          ? Colors.grey[800]
+                          : null,
+                  alignment: desktopLayoutRequired(context)
+                      ? Alignment.topLeft
+                      : Alignment.topCenter,
+                  child: content),
+            );
+          })
+      : await showModalBottomSheet<int>(
+          context: context, builder: (context) => Container(child: content));
+
+  modalOpen = false;
+  if (!context.mounted) return;
+  setState(() {
+    desktopTitleVisible = true;
+  });
+
+  if (!loaded ||
+      selectedIndex == null ||
+      selectedIndex < 0 ||
+      selectedIndex >= modelsReal.length) {
+    return;
+  }
+
+  final bool preload = modelsReal[selectedIndex] != model;
+  if (preload) {
+    if ((prefs!.getBool("resetOnModelSelect") ?? true) && allowMultipleChats) {
+      messages = [];
+      chatUuid = null;
+    }
+  }
+  model = modelsReal[selectedIndex];
+  chatAllowed = true;
+  multimodal = modal[selectedIndex];
+  prefs?.setString("model", model!);
+  prefs?.setBool("multimodal", multimodal);
+  setState(() {});
+
+  if (preload &&
+      int.parse(prefs!.getString("keepAlive") ?? "300") != 0 &&
+      (prefs!.getBool("preloadModel") ?? true)) {
+    try {
+      // don't use llama client, package doesn't support just loading without content
+      await httpClient
+          .post(
+            Uri.parse("$host/api/generate"),
+            headers: {
+              "Content-Type": "application/json",
+              ...(jsonDecode(prefs!.getString("hostHeaders") ?? "{}") as Map)
+            }.cast<String, String>(),
+            body: jsonEncode({
+              "model": model!,
+              "keep_alive": int.parse(prefs!.getString("keepAlive") ?? "300")
+            }),
+          )
+          .timeout(Duration(
+              seconds: (30.0 * (prefs!.getDouble("timeoutMultiplier") ?? 1.0))
+                  .round()));
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              AppLocalizations.of(context)!.settingsHostInvalid("timeout")),
+          showCloseIcon: true));
+      setState(() {
+        model = null;
+        chatAllowed = false;
+      });
+    }
   }
 }
 
@@ -503,7 +433,7 @@ void addModel(BuildContext context, Function setState) async {
       setDialogState!(() {});
     }
     // done downloading
-    if (prefs!.getBool("resetOnModelSelect") ?? true && allowMultipleChats) {
+    if ((prefs!.getBool("resetOnModelSelect") ?? true) && allowMultipleChats) {
       messages = [];
       chatUuid = null;
     }
